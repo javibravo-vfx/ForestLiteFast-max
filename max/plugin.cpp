@@ -4,6 +4,7 @@
 #include "render_plan.hpp"
 #include <cwchar>
 #include <iparamb2.h>
+#include <iparamm2.h>
 #include <memory>
 #include <simpobj.h>
 #include <triobj.h>
