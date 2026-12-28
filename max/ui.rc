@@ -1,0 +1,48 @@
+#include <windows.h>
+STRINGTABLE
+BEGIN
+ 1 "Forest Lite Fast"
+ 2 "Terrain"
+ 3 "Model A"
+ 4 "Model B"
+ 5 "Density / m2"
+ 6 "Seed"
+ 7 "Min scale"
+ 8 "Max scale"
+ 9 "Weight A"
+ 10 "Weight B"
+ 11 "Preview %"
+END
+100 DIALOGEX 0,0,158,195
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
+FONT 8,"MS Shell Dlg"
+BEGIN
+ LTEXT "Terrain",-1,5,7,60,10
+ CONTROL "Pick",101,"CustButton",WS_TABSTOP,66,5,86,14
+ LTEXT "Model A",-1,5,24,60,10
+ CONTROL "Pick",102,"CustButton",WS_TABSTOP,66,22,86,14
+ LTEXT "Model B",-1,5,41,60,10
+ CONTROL "Pick",103,"CustButton",WS_TABSTOP,66,39,86,14
+ LTEXT "Density / m2",-1,5,58,60,10
+ CONTROL "",110,"CustEdit",WS_TABSTOP,66,56,74,12
+ CONTROL "",111,"SpinnerControl",0,141,56,10,12
+ LTEXT "Seed",-1,5,75,60,10
+ CONTROL "",112,"CustEdit",WS_TABSTOP,66,73,74,12
+ CONTROL "",113,"SpinnerControl",0,141,73,10,12
+ LTEXT "Min scale",-1,5,92,60,10
+ CONTROL "",114,"CustEdit",WS_TABSTOP,66,90,74,12
+ CONTROL "",115,"SpinnerControl",0,141,90,10,12
+ LTEXT "Max scale",-1,5,109,60,10
+ CONTROL "",116,"CustEdit",WS_TABSTOP,66,107,74,12
+ CONTROL "",117,"SpinnerControl",0,141,107,10,12
+ LTEXT "Weight A",-1,5,126,60,10
+ CONTROL "",118,"CustEdit",WS_TABSTOP,66,124,74,12
+ CONTROL "",119,"SpinnerControl",0,141,124,10,12
+ LTEXT "Weight B",-1,5,143,60,10
+ CONTROL "",120,"CustEdit",WS_TABSTOP,66,141,74,12
+ CONTROL "",121,"SpinnerControl",0,141,141,10,12
+ LTEXT "Preview %",-1,5,160,60,10
+ CONTROL "",122,"CustEdit",WS_TABSTOP,66,158,74,12
+ CONTROL "",123,"SpinnerControl",0,141,158,10,12
+ LTEXT "Preview cap 50k   /   Scatter cap 1M",-1,5,177,148,12
+END
