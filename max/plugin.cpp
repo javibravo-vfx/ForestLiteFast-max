@@ -9,6 +9,7 @@
 #include <simpobj.h>
 #include <triobj.h>
 #include <units.h>
+#include <shellapi.h>
 namespace {
 HINSTANCE module;
 const Class_ID cid(0x683b973a, 0x335fb087);
@@ -240,11 +241,66 @@ public:
     BaseClone(this, obj, remap);
     return obj;
   }
+  HWND about = nullptr;
+  static INT_PTR CALLBACK aboutDialog(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_INITDIALOG:
+      SetDlgItemTextW(h, 401, L"Forest Lite Fast  " FLF_VERSION);
+      SetWindowLongPtrW(h, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(
+        LoadImageW(module, MAKEINTRESOURCEW(410), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION)));
+      return TRUE;
+    case WM_DRAWITEM: {
+      auto *item = reinterpret_cast<DRAWITEMSTRUCT *>(lp);
+      if (!item || item->CtlID != 400) return FALSE;
+      auto bmp = reinterpret_cast<HBITMAP>(GetWindowLongPtrW(h, GWLP_USERDATA));
+      BITMAP info{};
+      if (!bmp || !GetObjectW(bmp, sizeof(info), &info)) return FALSE;
+      auto dc = CreateCompatibleDC(item->hDC);
+      if (!dc) return FALSE;
+      auto old = SelectObject(dc, bmp);
+      RECT r = item->rcItem;
+      int side = int(std::min(r.right-r.left, r.bottom-r.top));
+      int saved = SaveDC(item->hDC);
+      SetStretchBltMode(item->hDC, HALFTONE);
+      SetBrushOrgEx(item->hDC, 0, 0, nullptr);
+      StretchBlt(item->hDC, (r.right+r.left-side)/2, (r.bottom+r.top-side)/2,
+                 side, side, dc, 0, 0, info.bmWidth, info.bmHeight, SRCCOPY);
+      if(saved) RestoreDC(item->hDC, saved);
+      SelectObject(dc, old);
+      DeleteDC(dc);
+      return TRUE;
+    }
+    case WM_DESTROY: {
+      auto bmp = reinterpret_cast<HBITMAP>(SetWindowLongPtrW(h, GWLP_USERDATA, 0));
+      if (bmp) DeleteObject(bmp);
+      return TRUE;
+    }
+    case WM_COMMAND: {
+      if (HIWORD(wp) != BN_CLICKED) return FALSE;
+      const wchar_t* url = nullptr;
+      switch (LOWORD(wp)) {
+      case 402: url=L"https://github.com/javibravo-vfx/ForestLiteFast-max"; break;
+      case 403: url=L"https://github.com/javibravo-vfx/ForestLiteFast-max/releases/latest"; break;
+      default: return FALSE;
+      }
+      if (reinterpret_cast<INT_PTR>(ShellExecuteW(h, L"open", url, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+        MessageBoxW(h, url, L"Open this link in your browser", MB_OK|MB_ICONINFORMATION);
+      return TRUE;
+    }
+    }
+    return FALSE;
+  }
   void BeginEditParams(IObjParam *ip, ULONG f, Animatable *prev) override {
     SimpleObject2::BeginEditParams(ip, f, prev);
     desc.BeginEditParams(ip, this, f, prev);
+    about = ip->AddRollupPage(module, MAKEINTRESOURCEW(106), aboutDialog,
+                              L"About", 0, APPENDROLL_CLOSED);
   }
   void EndEditParams(IObjParam *ip, ULONG f, Animatable *next) override {
+    if (about) {
+      ip->DeleteRollupPage(about);
+      about = nullptr;
+    }
     desc.EndEditParams(ip, this, f, next);
     SimpleObject2::EndEditParams(ip, f, next);
   }

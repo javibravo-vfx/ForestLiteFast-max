@@ -1,6 +1,10 @@
-# Forest Lite Fast 0.4.0 experimental · 3ds Max 2027
+<p align="center"><img src="assets/ForestLiteFast.png" width="104" alt="Forest Lite Fast"></p>
+
+# Forest Lite Fast 0.4.1 experimental · 3ds Max 2027
 
 Cerrá Max y actualizá Forest Lite Fast desde Studio Installer. Evitá cargar una segunda copia manual del DLO.
+
+El rollout **About** muestra la versión instalada y los accesos al repositorio y a la última versión publicada. Para instalarla, cerrá Max y usá Studio Installer.
 
 ## Distribución y mezclas
 
