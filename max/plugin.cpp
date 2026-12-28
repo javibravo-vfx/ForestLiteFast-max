@@ -4,7 +4,8 @@
 #include <commdlg.h>
 #include <wincodec.h>
 #include <wrl/client.h>
-#include "layout.hpp"
+#include "gallery.hpp"
+#include <atomic>
 #include "biomes.hpp"
 #include "plants.hpp"
 #include "render_plan.hpp"
@@ -97,14 +98,127 @@ enum Params {
   brushM,
   paintText
 };
+using PlotPtr = std::shared_ptr<const flf::Plot>;
+PlotPtr currentPlot(IParamMap2 *map);
+void attachPlot(IParamMap2 *map, HWND window);
+constexpr int firstTile = 920, liveTile = 926;
+static const wchar_t *tileNames[] = {L"Grid",   L"Rows",  L"Staggered",
+                                     L"Meadow", L"Grove", L"Random"};
+void redrawTiles(HWND h) {
+  for (int i = firstTile; i <= liveTile; i++)
+    if (HWND control = GetDlgItem(h, i))
+      InvalidateRect(control, nullptr, FALSE);
+}
+bool selectedRecipe(IParamMap2 *map, TimeValue t, int index) {
+  auto *b = map->GetParamBlock();
+  if (!b)
+    return false;
+  auto r = flf::recipes[index];
+  auto eq = [&](ParamID key, float value) {
+    return std::abs(b->GetFloat(key, t) - value) < .0001f;
+  };
+  return b->GetInt(patternId, t) == r.pattern &&
+         eq(clusterAmount, r.clusters) && eq(minGap, r.gap) &&
+         (!r.clusters || eq(patchSize, r.patch)) &&
+         (!r.pattern || (eq(cellX, r.stepX) && eq(cellY, r.stepY) &&
+                         eq(gridAngle, 0) && eq(gridJitter, r.jitter)));
+}
+void paintDiagram(DRAWITEMSTRUCT &item, IParamMap2 *map, TimeValue t) {
+  const bool live = item.CtlID == liveTile;
+  int idx = int(item.CtlID) - firstTile;
+  static const auto icons = []() {
+    std::array<flf::Plot, 6> plots;
+    for (int i = 0; i < 6; i++)
+      plots[i] = flf::thumbnail(i);
+    return plots;
+  }();
+  PlotPtr scene = live ? currentPlot(map) : nullptr;
+  auto *plot = live ? scene.get() : &icons[idx];
+  bool active = !live && selectedRecipe(map, t, idx);
+  RECT r = item.rcItem;
+  int w = r.right - r.left, h = r.bottom - r.top;
+  if (w < 4 || h < 4)
+    return;
+  HDC dc = CreateCompatibleDC(item.hDC);
+  if (!dc)
+    return;
+  HBITMAP canvas = CreateCompatibleBitmap(item.hDC, w, h);
+  if (!canvas) {
+    DeleteDC(dc);
+    return;
+  }
+  auto prev = SelectObject(dc, canvas);
+  auto font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0);
+  if (!font)
+    font = SendMessageW(GetParent(item.hwndItem), WM_GETFONT, 0, 0);
+  if (font)
+    SelectObject(dc, reinterpret_cast<HFONT>(font));
+  auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+  SelectObject(dc, brush);
+  SelectObject(dc, GetStockObject(NULL_PEN));
+  RECT box{0, 0, w, h};
+  SetDCBrushColor(dc, active ? RGB(26, 62, 77) : RGB(32, 39, 46));
+  FillRect(dc, &box, brush);
+  SetDCBrushColor(dc, active || item.itemState & ODS_SELECTED
+                          ? RGB(53, 222, 244)
+                          : RGB(92, 102, 110));
+  FrameRect(dc, &box, brush);
+  SetBkMode(dc, TRANSPARENT);
+  TEXTMETRICW metrics{};
+  GetTextMetricsW(dc, &metrics);
+  int line = metrics.tmHeight + 4;
+  int pad = std::max(3, int(metrics.tmHeight / 3));
+  int ph = h - line - 2 * pad;
+  if (plot && ph > 0) {
+    const COLORREF colors[] = {RGB(85, 220, 239), RGB(255, 202, 74),
+                               RGB(136, 224, 136), RGB(241, 142, 206)};
+    int rad = std::max(1, int(metrics.tmHeight) /
+                              (live && plot->count > 500 ? 13 : 9));
+    plot->project(w - 2 * pad, ph, [&](int x, int y, unsigned slot) {
+      SetDCBrushColor(dc, colors[slot % 4]);
+      x += pad;
+      y += pad;
+      Ellipse(dc, x - rad, y - rad, x + rad + 1, y + rad + 1);
+    });
+  }
+  wchar_t caption[80]{};
+  if (live)
+    std::swprintf(caption, 80, L"XY  /  %zu items",
+                  plot ? plot->count : size_t(0));
+  else
+    std::swprintf(caption, 80, L"%ls", tileNames[idx]);
+  RECT label{1, h - line, w - 1, h - 1};
+  SetTextColor(dc, active ? RGB(90, 226, 245) : RGB(233, 239, 242));
+  DrawTextW(dc, caption, -1, &label,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+  if (item.itemState & ODS_FOCUS) {
+    InflateRect(&box, -2, -2);
+    DrawFocusRect(dc, &box);
+  }
+  BitBlt(item.hDC, r.left, r.top, w, h, dc, 0, 0, SRCCOPY);
+  SelectObject(dc, prev);
+  DeleteObject(canvas);
+  DeleteDC(dc);
+}
 class LayoutUI final : public ParamMap2UserDlgProc {
 public:
   void DeleteThis() override {}
   INT_PTR DlgProc(TimeValue t, IParamMap2 *map, HWND h, UINT msg, WPARAM wp,
-                  LPARAM) override {
+                  LPARAM lp) override {
+    if (msg == WM_DRAWITEM && wp >= firstTile && wp <= liveTile && lp) {
+      try {
+        paintDiagram(*reinterpret_cast<DRAWITEMSTRUCT *>(lp), map, t);
+      } catch (...) {
+        return FALSE;
+      }
+      return TRUE;
+    }
+    if (msg == WM_DESTROY && GetDlgItem(h, liveTile))
+      attachPlot(map, nullptr);
     if (msg == WM_INITDIALOG) {
       HWND box = GetDlgItem(h, 711);
       if (box) {
+        attachPlot(map, GetDlgItem(h, liveTile));
         for (auto label :
              {L"Load pattern...", L"Even grid", L"Orchard rows", L"Staggered",
               L"Meadow patches", L"Loose grove", L"Uniform random"})
@@ -124,13 +238,14 @@ public:
     }
     if (id == 711 && HIWORD(wp) != CBN_SELCHANGE)
       return FALSE;
-    if (id != 711 && id != 714 && id != 715 && id != 716)
+    bool tile = id >= firstTile && id < liveTile && HIWORD(wp) == BN_CLICKED;
+    if (!tile && id != 711 && id != 714 && id != 715 && id != 716)
       return FALSE;
     if (id == 714 &&
         MessageBoxW(h, L"Clear all paint strokes?", title, MB_YESNO) != IDYES)
       return TRUE;
     auto *b = map->GetParamBlock();
-    int i = 0;
+    int i = tile ? id - firstTile + 1 : 0;
     if (id == 711) {
       HWND box = GetDlgItem(h, 711);
       i = int(SendMessage(box, CB_GETCURSEL, 0, 0));
@@ -149,21 +264,27 @@ public:
       b->SetValue(id == 715 ? inNode : outNode, t,
                   static_cast<INode *>(nullptr));
     if (i) {
-      b->SetValue(patternId, t, i <= 3 ? i : 0);
+      const auto r = flf::recipes[i - 1];
+      b->SetValue(patternId, t, r.pattern);
       b->SetValue(biomeMode, t, 0);
-      b->SetValue(cellX, t, i == 2 ? 3.f : 1.f);
-      b->SetValue(cellY, t, i == 2 ? 5.f : 1.f);
+      b->SetValue(cellX, t, r.stepX);
+      b->SetValue(cellY, t, r.stepY);
       b->SetValue(gridAngle, t, 0.f);
-      b->SetValue(gridJitter, t, i == 2 ? 15.f : 0.f);
-      b->SetValue(clusterAmount, t, i == 4 ? 78.f : i == 5 ? 60.f : 0.f);
-      b->SetValue(patchSize, t, i == 4 ? 1.6f : i == 5 ? 14.f : 5.f);
-      b->SetValue(minGap, t, i == 5 ? 2.f : 0.f);
+      b->SetValue(gridJitter, t, r.jitter);
+      b->SetValue(clusterAmount, t, r.clusters);
+      b->SetValue(patchSize, t, r.patch);
+      b->SetValue(minGap, t, r.gap);
+      redrawTiles(h);
     }
     if (own)
       theHold.Accept(_T("Forest distribution"));
     map->Invalidate();
     GetCOREInterface()->RedrawViews(t);
     return TRUE;
+  }
+  void Update(TimeValue, Interval &, IParamMap2 *map) override {
+    if (map && map->GetHWnd() && GetDlgItem(map->GetHWnd(), liveTile))
+      redrawTiles(map->GetHWnd());
   }
 } layoutUI;
 std::vector<flf::Loop> shapeLoops(INode *n, TimeValue t, double unit) {
@@ -362,28 +483,28 @@ public:
 
 ParamBlockDesc2 pb(
     0, L"settings", 1, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI | P_MULTIMAP, 0, 11,
-    0, 100, 1, 0, 0, &presets, 6, 107, 7, 0, 0, &modeUI, 7, 108, 120, 0,
-    APPENDROLL_CLOSED, &layoutUI, 8, 109, 121, 0, APPENDROLL_CLOSED, &layoutUI,
-    9, 110, 122, 0, APPENDROLL_CLOSED, &layoutUI, 10, 111, 123, 0,
-    APPENDROLL_CLOSED, &layoutUI, 1, 101, 2, 0, 0, nullptr, 2, 102, 3, 0, 0,
-    nullptr, 3, 103, 4, 0, 0, nullptr, 4, 104, 5, 0, 0, nullptr, 5, 105, 6, 0,
-    0, nullptr, ground, L"terrain", TYPE_INODE, 0, 20, p_ui, 0,
-    TYPE_PICKNODEBUTTON, 101, p_end, plantType, L"plantPreset", TYPE_INT, 0, 21,
-    p_default, 0, p_range, 0, 11, p_ui, 1, TYPE_INT_COMBOBOX, 140, 12, 60, 61,
-    62, 63, 64, 65, 66, 67, 68, 69, 70, 71, p_end, firstWeight, L"plantWeight",
-    TYPE_FLOAT, 0, 22, p_default, 1.0f, p_range, 0.0f, 10000.0f, p_ui, 1,
-    TYPE_SPINNER, EDITTYPE_FLOAT, 180, 181, 0.1f, p_end, secondType, L"plant2",
-    TYPE_INT, 0, 23, p_default, 0, p_range, 0, 11, p_ui, 1, TYPE_INT_COMBOBOX,
-    141, 12, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, p_end,
-    secondWeight, L"weight2", TYPE_FLOAT, 0, 24, p_default, 1.0f, p_range, 0.0f,
-    10000.0f, p_ui, 1, TYPE_SPINNER, EDITTYPE_FLOAT, 182, 183, 0.1f, p_end,
-    includeModels, L"mixModels", TYPE_BOOL, 0, 25, p_default, FALSE, p_ui, 2,
-    TYPE_SINGLECHECKBOX, 184, p_end, srcA, L"modelA", TYPE_INODE, 0, 26, p_ui,
-    2, TYPE_PICKNODEBUTTON, 102, p_end, weightA, L"weightA", TYPE_FLOAT, 0, 27,
+    0, 100, 1, 0, 0, &presets, 6, 107, 7, 0, 0, &modeUI, 7, 108, 120, 0, 0,
+    &layoutUI, 8, 109, 121, 0, APPENDROLL_CLOSED, &layoutUI, 9, 110, 122, 0,
+    APPENDROLL_CLOSED, &layoutUI, 10, 111, 123, 0, APPENDROLL_CLOSED, &layoutUI,
+    1, 101, 2, 0, 0, nullptr, 2, 102, 3, 0, 0, nullptr, 3, 103, 4, 0, 0,
+    nullptr, 4, 104, 5, 0, 0, nullptr, 5, 105, 6, 0, 0, nullptr, ground,
+    L"terrain", TYPE_INODE, 0, 20, p_ui, 0, TYPE_PICKNODEBUTTON, 101, p_end,
+    plantType, L"plantPreset", TYPE_INT, 0, 21, p_default, 0, p_range, 0, 11,
+    p_ui, 1, TYPE_INT_COMBOBOX, 140, 12, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
+    70, 71, p_end, firstWeight, L"plantWeight", TYPE_FLOAT, 0, 22, p_default,
+    1.0f, p_range, 0.0f, 10000.0f, p_ui, 1, TYPE_SPINNER, EDITTYPE_FLOAT, 180,
+    181, 0.1f, p_end, secondType, L"plant2", TYPE_INT, 0, 23, p_default, 0,
+    p_range, 0, 11, p_ui, 1, TYPE_INT_COMBOBOX, 141, 12, 60, 61, 62, 63, 64, 65,
+    66, 67, 68, 69, 70, 71, p_end, secondWeight, L"weight2", TYPE_FLOAT, 0, 24,
+    p_default, 1.0f, p_range, 0.0f, 10000.0f, p_ui, 1, TYPE_SPINNER,
+    EDITTYPE_FLOAT, 182, 183, 0.1f, p_end, includeModels, L"mixModels",
+    TYPE_BOOL, 0, 25, p_default, FALSE, p_ui, 2, TYPE_SINGLECHECKBOX, 184,
+    p_end, srcA, L"modelA", TYPE_INODE, 0, 26, p_ui, 2, TYPE_PICKNODEBUTTON,
+    102, p_end, weightA, L"weightA", TYPE_FLOAT, 0, 27, p_default, 1.0f,
+    p_range, 0.0f, 10000.0f, p_ui, 2, TYPE_SPINNER, EDITTYPE_FLOAT, 118, 119,
+    0.1f, p_end, srcB, L"modelB", TYPE_INODE, 0, 28, p_ui, 2,
+    TYPE_PICKNODEBUTTON, 103, p_end, weightB, L"weightB", TYPE_FLOAT, 0, 29,
     p_default, 1.0f, p_range, 0.0f, 10000.0f, p_ui, 2, TYPE_SPINNER,
-    EDITTYPE_FLOAT, 118, 119, 0.1f, p_end, srcB, L"modelB", TYPE_INODE, 0, 28,
-    p_ui, 2, TYPE_PICKNODEBUTTON, 103, p_end, weightB, L"weightB", TYPE_FLOAT,
-    0, 29, p_default, 1.0f, p_range, 0.0f, 10000.0f, p_ui, 2, TYPE_SPINNER,
     EDITTYPE_FLOAT, 120, 121, 0.1f, p_end, density, L"density", TYPE_FLOAT, 0,
     30, p_default, 1.0f, p_range, 0.0f, 100000.0f, p_ui, 3, TYPE_SPINNER,
     EDITTYPE_FLOAT, 110, 111, 0.01f, p_end, absoluteRate, L"itemsPerM2",
@@ -543,6 +664,20 @@ class Forest final : public SimpleObject2 {
   bool generatedPlants = false;
 
 public:
+  std::atomic<HWND> liveWindow{nullptr};
+  std::atomic<PlotPtr> latestPlot{};
+  void publishPlot(flf::Plot plot, bool mixed) {
+    if (!liveWindow.load())
+      return;
+    plot.sample(data, mixed);
+    latestPlot.store(std::make_shared<const flf::Plot>(std::move(plot)));
+    if (auto w = liveWindow.load())
+      InvalidateRect(w, nullptr, FALSE);
+  }
+  void refreshPlot() {
+    ivalid.SetEmpty();
+    UpdateMesh(GetCOREInterface()->GetTime());
+  }
   Forest() { desc.MakeAutoParamBlocks(this); }
   void DeleteThis() override { delete this; }
   Class_ID ClassID() override { return cid; }
@@ -633,6 +768,7 @@ public:
       ip->DeleteRollupPage(about);
       about = nullptr;
     }
+    liveWindow.store(nullptr);
     desc.EndEditParams(ip, this, f, next);
     SimpleObject2::EndEditParams(ip, f, next);
   }
@@ -663,6 +799,7 @@ public:
       int type = pblock2->GetInt(plantType, t);
       int second = pblock2->GetInt(secondType, t);
       bool mixed = type || second;
+      flf::Plot plot;
       int mode = pblock2->GetInt(modeId, t);
       if (mode >= 2 || snapshot(node, t, surface)) {
         cfg.weights.assign(mixed ? 10 : 2, 0.);
@@ -711,6 +848,11 @@ public:
             return flf::Vec{p.x, p.y, p.z};
           };
           std::vector<flf::Triangle> tris;
+          if (liveWindow.load())
+            for (int i = 0; i < surface.getNumVerts(); ++i) {
+              auto point = v(i);
+              plot.include(point.x, point.y);
+            }
           tris.reserve(surface.getNumFaces());
           for (int i = 0; i < surface.getNumFaces(); i++) {
             auto &f = surface.faces[i];
@@ -796,6 +938,7 @@ public:
               p.model += 2;
         }
       }
+      publishPlot(std::move(plot), mixed);
       int n =
           std::clamp(int(data.items.size() * pblock2->GetInt(preview, t) / 100),
                      1, std::max(1, pblock2->GetInt(viewLimit, t)) * 1000);
@@ -884,6 +1027,7 @@ public:
     } catch (...) {
       mesh.FreeAll();
       data = {};
+      latestPlot.store(nullptr);
       OutputDebugStringW(L"Forest Lite Fast: evaluation failed\n");
     }
   }
@@ -955,6 +1099,24 @@ public:
     return out.release();
   }
 };
+Forest *forestOwner(IParamMap2 *map) {
+  auto *block = map ? map->GetParamBlock() : nullptr;
+  auto *owner = block ? block->GetOwner() : nullptr;
+  return owner && owner->ClassID() == cid ? static_cast<Forest *>(owner)
+                                          : nullptr;
+}
+PlotPtr currentPlot(IParamMap2 *map) {
+  auto *owner = forestOwner(map);
+  return owner ? owner->latestPlot.load() : nullptr;
+}
+void attachPlot(IParamMap2 *map, HWND window) {
+  if (auto *owner = forestOwner(map)) {
+    owner->liveWindow.store(window);
+    if (window) {
+      owner->refreshPlot();
+    }
+  }
+}
 void *Descriptor::Create(BOOL) { return new Forest; }
 } // namespace
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {

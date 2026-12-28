@@ -1,8 +1,14 @@
 <p align="center"><img src="assets/ForestLiteFast.png" width="104" alt="Forest Lite Fast"></p>
 
-# Forest Lite Fast 0.6.0 experimental · 3ds Max 2027
+# Forest Lite Fast 0.6.1 experimental · 3ds Max 2027
 
 Cerrá Max y actualizá Forest Lite Fast desde Studio Installer. Evitá cargar una segunda copia manual del DLO.
+
+## Galería dentro de Patterns · 0.6.1
+
+Las seis miniaturas son botones. Grid, Rows, Staggered, Meadow, Grove y Random aplican las mismas recetas que Load pattern. El borde celeste indica que los controles de distribución coinciden con una receta. El desplegable sigue disponible.
+
+El cuadro inferior muestra la distribución calculada en XY antes de limitar el viewport. Presenta hasta 3000 puntos y el recuento total. Los colores identifican Plant 1 (celeste), Plant 2 (amarillo), Model A (verde) y Model B (rosa). Las miniaturas representan ejemplos independientes del terreno. Para ver el efecto de los patrones usá Surface o Image. Los marcadores en 3D y la pintura se conservan.
 
 ## Patrones y guías · 0.6.0
 
