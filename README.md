@@ -1,4 +1,17 @@
-# Forest Lite Fast 0.2.0 experimental · 3ds Max 2027
+# Forest Lite Fast 0.3.0 experimental · 3ds Max 2027
+
+## Pasto y árboles internos
+
+Con Max cerrado, quitá la versión anterior de ForestLiteFast.dlo y colocá la nueva en la misma carpeta de plugins. En una escena vacía, ejecutá **Plants.ms** desde Scripting > Run Script. Crea un césped de 3 × 3 m, suelo y una paleta Multi/Sub de seis materiales físicos. En una escena existente, seleccioná un Forest y ejecutá Plants.ms para asignar la paleta. El script no instala nada. El plugin genera las plantas sin el script y admite materiales propios.
+
+En Modify > Plant source elegí Golf, Lawn, Park, Wild, Meadow, Dry, Roadside, Wetland, Pine, Oak o Birch. Son modelos procedurales de prueba. Para árboles usá otro Forest sobre un plano de 30 × 30 m o mayor. En superficies pequeñas la cantidad puede redondearse a cero. Cada objeto genera dos variantes del mismo preset. Usá objetos Forest separados para combinar especies sobre el mismo terreno. Models A/B vuelve a la distribución de modelos propios y habilita los biomas anteriores.
+
+- Density en 1 usa la densidad del preset. El césped usa 155 matas por m² de 32 hojas cada una en detalle alto. El límite de un millón se aplica a las matas.
+- Height en metros antes de la escala aleatoria, Width en milímetros, 0 usa el preset. Bend es un factor de curvatura y Dry controla el porcentaje seco, con -1 automático. Width, Bend y Dry solo afectan el pasto.
+- Preview controla una muestra de hasta 300.000 triángulos y 50.000 plantas. Para comprobar el render empezá en la demo y bajá Preview al 10 %. El render debe seguir mostrando todas las matas.
+- Para LOD, elegí una cámara en LOD camera y fijá LOD meters, por ejemplo 8. A mayor distancia usa menos hojas y polígonos. Cero lo desactiva. La transición es abrupta y puede verse en animación. Usá el Forest sin transformar, en el origen.
+- Esta beta usa colores físicos planos sin mapas ni translucencia calibrada. Los árboles son bocetos geométricos. Las hojas son superficies abiertas. Probá el sombreado de doble cara del motor. No se probó en una sesión interactiva de Max ni en V-Ray. La ruta de malla única tiene el límite indicado abajo. Para Lawn mantené las primeras pruebas por debajo de 70 m² en detalle alto.
+
 
 Prototipo en C++20. El motor se compiló y probó en Linux. La carga en Max, la interfaz, el script de escena y el render requieren validación en Windows. No incluye binarios ni SDK propietarios.
 

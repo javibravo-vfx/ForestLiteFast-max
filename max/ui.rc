@@ -13,8 +13,15 @@ BEGIN
  10 "Weight B"
  11 "Preview %"
  12 "Biome"
+ 13 "Plant preset"
+ 14 "LOD camera"
+ 15 "Height m (0 auto)"
+ 16 "Width mm (0 auto)"
+ 17 "Bend factor"
+ 18 "Dry % (-1 auto)"
+ 19 "LOD meters (0 off)"
 END
-100 DIALOGEX 0,0,158,250
+100 DIALOGEX 0,0,158,468
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
@@ -49,6 +56,37 @@ BEGIN
  AUTORADIOBUTTON "Forest",131,80,194,70,12
  AUTORADIOBUTTON "Jungle",132,5,209,70,12
  AUTORADIOBUTTON "Arid",133,80,209,70,12
- LTEXT "Biomes use Density as multiplier (1x)",-1,5,226,150,18
+ LTEXT "Presets / Biomes: Density = multiplier",-1,5,226,150,18
  LTEXT "Preview cap 50k   /   Scatter cap 1M",-1,5,177,148,12
+ GROUPBOX "Plant source",-1,2,245,153,91
+ AUTORADIOBUTTON "Models A/B",140,7,256,71,12,WS_GROUP | WS_TABSTOP
+ AUTORADIOBUTTON "Golf",141,81,256,71,12
+ AUTORADIOBUTTON "Lawn",142,7,269,71,12
+ AUTORADIOBUTTON "Park",143,81,269,71,12
+ AUTORADIOBUTTON "Wild",144,7,282,71,12
+ AUTORADIOBUTTON "Meadow",145,81,282,71,12
+ AUTORADIOBUTTON "Dry",146,7,295,71,12
+ AUTORADIOBUTTON "Roadside",147,81,295,71,12
+ AUTORADIOBUTTON "Wetland",148,7,308,71,12
+ AUTORADIOBUTTON "Pine",149,81,308,71,12
+ AUTORADIOBUTTON "Oak",150,7,321,71,12
+ AUTORADIOBUTTON "Birch",151,81,321,71,12
+ LTEXT "Height m (0 auto)",-1,5,342,80,12
+ CONTROL "",160,"CustEdit",WS_TABSTOP,87,340,51,12
+ CONTROL "",161,"SpinnerControl",0,139,340,12,12
+ LTEXT "Width mm (0 auto)",-1,5,358,80,12
+ CONTROL "",162,"CustEdit",WS_TABSTOP,87,356,51,12
+ CONTROL "",163,"SpinnerControl",0,139,356,12,12
+ LTEXT "Bend factor",-1,5,374,80,12
+ CONTROL "",164,"CustEdit",WS_TABSTOP,87,372,51,12
+ CONTROL "",165,"SpinnerControl",0,139,372,12,12
+ LTEXT "Dry % (-1 auto)",-1,5,390,80,12
+ CONTROL "",166,"CustEdit",WS_TABSTOP,87,388,51,12
+ CONTROL "",167,"SpinnerControl",0,139,388,12,12
+ LTEXT "LOD meters (0 off)",-1,5,406,80,12
+ CONTROL "",168,"CustEdit",WS_TABSTOP,87,404,51,12
+ CONTROL "",169,"SpinnerControl",0,139,404,12,12
+ LTEXT "LOD camera",-1,5,424,73,12
+ CONTROL "Pick",175,"CustButton",WS_TABSTOP,87,422,64,14
+ LTEXT "Plants use Custom distribution. Pick Models A/B for biomes.",-1,5,442,146,23
 END

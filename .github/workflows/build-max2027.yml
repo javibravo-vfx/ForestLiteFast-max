@@ -1,7 +1,7 @@
 name: Build 3ds Max plugin
 on:
   push:
-    branches: [main, feature/biomes]
+    branches: [main, feature/biomes, feature/plants]
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,7 +58,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item $file.FullName "dist/ForestLiteFast.dlo"
           Get-FileHash "dist/ForestLiteFast.dlo" -Algorithm SHA256
-          Copy-Item tests/demo.ms, README.md dist
+          Copy-Item tests/demo.ms, tests/Plants.ms, README.md dist
       - uses: actions/upload-artifact@v4
         with:
           name: ForestLiteFast-Max${{ matrix.max }}

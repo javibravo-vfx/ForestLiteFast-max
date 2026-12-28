@@ -1,5 +1,6 @@
 #include <max.h>
 #include "biomes.hpp"
+#include "plants.hpp"
 #include <iparamb2.h>
 #include <memory>
 #include <simpobj.h>
@@ -31,7 +32,15 @@ enum Params {
   maxScale,
   weightA,
   weightB,
-  preview, biomeMode
+  preview,
+  biomeMode,
+  plantType,
+  plantHeight,
+  bladeWidth,
+  curvature,
+  dryAmount,
+  lodNode,
+  lodMeters
 };
 ParamBlockDesc2
     pb(0, L"settings", 1, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI, 0, 100, 1, 0, 0,
@@ -51,9 +60,23 @@ ParamBlockDesc2
        weightB, L"weightB", TYPE_FLOAT, 0, 10, p_default, 1.f, p_range, 0.f,
        1000.f, p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, 120, 121, .1f, p_end,
        preview, L"previewPercent", TYPE_INT, 0, 11, p_default, 10, p_range, 1,
-       100, p_ui, TYPE_SPINNER, EDITTYPE_INT, 122, 123, 1.f, p_end,
-       biomeMode, L"biome", TYPE_INT, 0, 12, p_default, 0, p_range, 0, 3,
-       p_ui, TYPE_RADIO, 4, 130, 131, 132, 133, p_end, p_end);
+       100, p_ui, TYPE_SPINNER, EDITTYPE_INT, 122, 123, 1.f, p_end, biomeMode,
+       L"biome", TYPE_INT, 0, 12, p_default, 0, p_range, 0, 3, p_ui, TYPE_RADIO,
+       4, 130, 131, 132, 133, p_end, plantType, L"plantPreset", TYPE_INT, 0, 13,
+       p_default, 0, p_range, 0, 11, p_ui, TYPE_RADIO, 12, 140, 141, 142, 143,
+       144, 145, 146, 147, 148, 149, 150, 151, p_end, plantHeight,
+       L"plantHeight", TYPE_FLOAT, 0, 15, p_default, 0.0f, p_range, 0.0f, 60.0f,
+       p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, 160, 161, 0.01f, p_end, bladeWidth,
+       L"bladeWidth", TYPE_FLOAT, 0, 16, p_default, 0.0f, p_range, 0.0f, 50.0f,
+       p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, 162, 163, 0.1f, p_end, curvature,
+       L"curvature", TYPE_FLOAT, 0, 17, p_default, 1.0f, p_range, 0.0f, 4.0f,
+       p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, 164, 165, 0.05f, p_end, dryAmount,
+       L"dryAmount", TYPE_FLOAT, 0, 18, p_default, -1.0f, p_range, -1.0f,
+       100.0f, p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, 166, 167, 1.0f, p_end,
+       lodMeters, L"lodMeters", TYPE_FLOAT, 0, 19, p_default, 0.0f, p_range,
+       0.0f, 100000.0f, p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, 168, 169, 1.0f,
+       p_end, lodNode, L"lodCamera", TYPE_INODE, 0, 14, p_ui,
+       TYPE_PICKNODEBUTTON, 175, p_end, p_end);
 class Place : public CreateMouseCallBack {
 public:
   int proc(ViewExp *, int msg, int point, int, IPoint2, Matrix3 &tm) override {
@@ -90,8 +113,27 @@ Matrix3 transform(const flf::Instance &p) {
   m.SetTrans(Point3(p.x, p.y, p.z));
   return m;
 }
+void buildPlant(Mesh &m, const flf::Plant &plant, double unit) {
+  m.FreeAll();
+  m.setNumVerts(int(plant.vertices.size()));
+  m.setNumFaces(int(plant.faces.size()));
+  int i = 0;
+  for (auto p : plant.vertices)
+    m.setVert(i++,
+              Point3(float(p.x / unit), float(p.y / unit), float(p.z / unit)));
+  i = 0;
+  for (auto tri : plant.faces) {
+    auto &f = m.faces[i++];
+    f.setVerts(tri.a, tri.b, tri.c);
+    f.setSmGroup(1);
+    f.setEdgeVisFlags(1, 1, 1);
+    f.setMatID(tri.id);
+  }
+  m.InvalidateGeomCache();
+  m.InvalidateTopologyCache();
+}
 class Forest final : public SimpleObject2 {
-  Mesh models[2], empty;
+  Mesh models[4], empty;
   flf::Result data;
 
 public:
@@ -130,14 +172,32 @@ public:
       cfg.hi = pblock2->GetFloat(maxScale, t);
       if (cfg.lo > cfg.hi)
         std::swap(cfg.lo, cfg.hi);
+      int type = pblock2->GetInt(plantType, t);
       if (snapshot(node, t, surface)) {
-        cfg.weights.clear();
-        for (int j = 0; j < 2; j++) {
-          models[j].FreeAll();
-          bool ok =
-              snapshot(pblock2->GetINode(j ? srcB : srcA, t), t, models[j]);
-          cfg.weights.push_back(ok ? pblock2->GetFloat(j ? weightB : weightA, t)
-                                   : 0.);
+        if (type > 0 && type <= 11) {
+          cfg.density *= flf::library[type].density;
+          cfg.weights = {1, 1};
+          double h = pblock2->GetFloat(plantHeight, t);
+          for (int j = 0; j < 4; j++) {
+            uint32_t key = cfg.seed + 7919 * (j % 2);
+            auto plant =
+                type <= 8 ? flf::grass(type, key, j >= 2, h,
+                                       pblock2->GetFloat(bladeWidth, t) * .001,
+                                       pblock2->GetFloat(curvature, t),
+                                       pblock2->GetFloat(dryAmount, t) * .01)
+                          : flf::tree(type, key, j >= 2, h);
+            buildPlant(models[j], plant, cfg.metersPerUnit);
+          }
+        } else {
+          type = 0;
+          cfg.weights.clear();
+          for (int j = 0; j < 2; j++) {
+            models[j].FreeAll();
+            bool ok =
+                snapshot(pblock2->GetINode(j ? srcB : srcA, t), t, models[j]);
+            cfg.weights.push_back(
+                ok ? pblock2->GetFloat(j ? weightB : weightA, t) : 0.);
+          }
         }
         auto tm = node->GetObjectTM(t);
         auto v = [&](int i) {
@@ -150,20 +210,63 @@ public:
           auto &f = surface.faces[i];
           tris.push_back({v(f.v[0]), v(f.v[1]), v(f.v[2])});
         }
-        auto height = [](Mesh& model) -> double {
-          if (!model.getNumVerts()) return 0;
-          float low=model.verts[0].z, high=low;
-          for(int k=1;k<model.getNumVerts();++k) {
-            low=std::min(low,model.verts[k].z);
-            high=std::max(high,model.verts[k].z);
+        auto height = [](Mesh &model) -> double {
+          if (!model.getNumVerts())
+            return 0;
+          float low = model.verts[0].z, high = low;
+          for (int k = 1; k < model.getNumVerts(); ++k) {
+            low = std::min(low, model.verts[k].z);
+            high = std::max(high, model.verts[k].z);
           }
-          return double(high)-low;
+          return double(high) - low;
         };
-        data = flf::populate(tris, cfg, pblock2->GetInt(biomeMode,t),
-                             height(models[0]),height(models[1]));
+        data =
+            flf::populate(tris, cfg, type ? 0 : pblock2->GetInt(biomeMode, t),
+                          height(models[0]), height(models[1]));
+        auto *camera = pblock2->GetINode(lodNode, t);
+        double cutoff = pblock2->GetFloat(lodMeters, t);
+        if (type && camera && cutoff > 0) {
+          auto pos = camera->GetNodeTM(t).GetTrans();
+          for (auto &p : data.items)
+            if (flf::distant(p, {pos.x, pos.y, pos.z}, cfg.metersPerUnit,
+                             cutoff))
+              p.model += 2;
+        }
       }
       int n = std::clamp(
           int(data.items.size() * pblock2->GetInt(preview, t) / 100), 1, 50000);
+      if (type && !data.items.empty()) {
+        // Bound the live viewport, independently of render density.
+        int maxFaces =
+            std::max(models[0].getNumFaces(), models[2].getNumFaces());
+        n = std::min(n, std::max(1, 300000 / std::max(1, maxFaces)));
+        int nv = 0, nf = 0;
+        for (int i = 0; i < n; i++) {
+          auto &src = models[data.items[i].model];
+          nv += src.getNumVerts();
+          nf += src.getNumFaces();
+        }
+        mesh.setNumVerts(nv);
+        mesh.setNumFaces(nf);
+        int vi = 0, fi = 0;
+        for (int i = 0; i < n; i++) {
+          auto p = data.items[i];
+          auto &src = models[p.model];
+          auto tm = transform(p);
+          for (int j = 0; j < src.getNumVerts(); j++)
+            mesh.setVert(vi + j, src.verts[j] * tm);
+          for (int j = 0; j < src.getNumFaces(); j++) {
+            auto &f = mesh.faces[fi++];
+            f = src.faces[j];
+            for (int k = 0; k < 3; k++)
+              f.v[k] += vi;
+          }
+          vi += src.getNumVerts();
+        }
+        mesh.InvalidateGeomCache();
+        mesh.InvalidateTopologyCache();
+        return;
+      }
       mesh.setNumVerts(n * 3);
       mesh.setNumFaces(n);
       float radius =
@@ -197,7 +300,8 @@ public:
   int NumberOfRenderMeshes() override { return int(data.items.size()); }
   Mesh *GetMultipleRenderMesh(TimeValue, INode *, View &, BOOL &del,
                               int i) override {
-    if(i==0) OutputDebugStringW(L"Forest Lite Fast: multiple meshes requested\n");
+    if (i == 0)
+      OutputDebugStringW(L"Forest Lite Fast: multiple meshes requested\n");
     del = FALSE;
     return size_t(i) < data.items.size() ? &models[data.items[i].model]
                                          : &empty;
