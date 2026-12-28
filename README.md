@@ -1,4 +1,6 @@
-# Forest Lite Fast 0.3.0 experimental · 3ds Max 2027
+# Forest Lite Fast 0.3.1 experimental · 3ds Max 2027
+**0.3.1 · Prueba de redimensionado.** Con Plants.ms, renderizá a 3 × 3 m y cambiá Width y Length de FLF_Soil a 10 × 10 m, luego a 2 × 2 m y de vuelta a 3 × 3 m. Reencuadrá sin cambiar el frame. Compará V-Ray y Arnold con Density en 1 y LOD apagado. Se esperan 1395, 15500, 620 y 1395 matas. Las pruebas automáticas cubren el cálculo de geometría, la integración en los motores requiere una sesión de Max.
+
 
 ## Pasto y árboles internos
 
@@ -10,7 +12,7 @@ En Modify > Plant source elegí Golf, Lawn, Park, Wild, Meadow, Dry, Roadside, W
 - Height en metros antes de la escala aleatoria, Width en milímetros, 0 usa el preset. Bend es un factor de curvatura y Dry controla el porcentaje seco, con -1 automático. Width, Bend y Dry solo afectan el pasto.
 - Preview controla una muestra de hasta 300.000 triángulos y 50.000 plantas. Para comprobar el render empezá en la demo y bajá Preview al 10 %. El render debe seguir mostrando todas las matas.
 - Para LOD, elegí una cámara en LOD camera y fijá LOD meters, por ejemplo 8. A mayor distancia usa menos hojas y polígonos. Cero lo desactiva. La transición es abrupta y puede verse en animación. Usá el Forest sin transformar, en el origen.
-- Esta beta usa colores físicos planos sin mapas ni translucencia calibrada. Los árboles son bocetos geométricos. Las hojas son superficies abiertas. Probá el sombreado de doble cara del motor. No se probó en una sesión interactiva de Max ni en V-Ray. La ruta de malla única tiene el límite indicado abajo. Para Lawn mantené las primeras pruebas por debajo de 70 m² en detalle alto.
+- Esta beta usa colores físicos planos sin mapas ni translucencia calibrada. Los árboles son bocetos geométricos. Las hojas son superficies abiertas. Probá el sombreado de doble cara del motor. No se probó en una sesión interactiva de Max ni en V-Ray. La ruta de malla única tiene el límite indicado abajo.
 
 
 Prototipo en C++20. El motor se compiló y probó en Linux. La carga en Max, la interfaz, el script de escena y el render requieren validación en Windows. No incluye binarios ni SDK propietarios.
@@ -31,7 +33,7 @@ Para armarlo a mano, elegí Create > Geometry > Lite Fast > Forest Lite Fast y h
 
 ## Diagnóstico de render
 
-Con el depurador de Visual Studio adjunto a 3dsmax.exe, buscá Forest Lite Fast en Output durante el render. “multiple meshes requested” indica que el host pidió mallas por separado. Se reutilizan las mallas de origen con matrices individuales. Esto por sí solo no demuestra que V-Ray comparta memoria. “single mesh requested” indica que se pidió una malla combinada. Esta ruta de compatibilidad omite UV y normales explícitas y devuelve una malla vacía si supera 2 millones de vértices o caras. Si aparecen marcadores en el render, el motor está leyendo la malla de viewport. No usar para producción.
+Con el depurador de Visual Studio adjunto a 3dsmax.exe, buscá Forest Lite Fast en Output durante el render. “multiple meshes requested” indica que el host pidió mallas por separado. Se reutilizan las mallas de origen con matrices individuales. Esto por sí solo no demuestra que V-Ray comparta memoria. “single mesh requested” indica que se pidió una malla combinada. Esta ruta de compatibilidad omite UV y normales explícitas . El presupuesto es de 8 millones de unidades, contando el mayor entre vértices y caras por instancia. Si las plantas internas exceden el presupuesto, reduce el detalle de parte de las plantas. Si todavía no caben todas, reduce la cantidad de forma determinista. Con modelos externos solo limita la cantidad y un modelo individual que no entre puede quedar fuera. Si aparecen marcadores en el render, el motor está leyendo la malla de viewport. No usar para producción.
 
 Antes de escalar, comparar tiempos de traducción y RAM de Max y VRAM con 100, 1.000 y 10.000 objetos iguales. No hay integración específica de Chaos ni soporte verificado de proxies. Sin transferencia automática de materiales de origen, alineación a normales, caché entre frames ni motion blur. El límite de distribución es 1 millón y el de preview 50.000. Sin distribución aparece un marcador en el origen. El bounding box de preview puede recortar objetos de los bordes.
 

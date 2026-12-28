@@ -1,6 +1,8 @@
 #include <max.h>
 #include "biomes.hpp"
 #include "plants.hpp"
+#include "render_plan.hpp"
+#include <cwchar>
 #include <iparamb2.h>
 #include <memory>
 #include <simpobj.h>
@@ -135,6 +137,7 @@ void buildPlant(Mesh &m, const flf::Plant &plant, double unit) {
 class Forest final : public SimpleObject2 {
   Mesh models[4], empty;
   flf::Result data;
+  bool generatedPlants = false;
 
 public:
   Forest() { desc.MakeAutoParamBlocks(this); }
@@ -157,9 +160,16 @@ public:
     desc.EndEditParams(ip, this, f, next);
     SimpleObject2::EndEditParams(ip, f, next);
   }
+  RefResult NotifyRefChanged(const Interval& change, RefTargetHandle target,
+                             PartID& part, RefMessage msg, BOOL propagate) override {
+    if (msg == REFMSG_CHANGE || msg == REFMSG_TARGET_DELETED)
+      ivalid.SetEmpty();
+    return SimpleObject2::NotifyRefChanged(change,target,part,msg,propagate);
+  }
   void BuildMesh(TimeValue t) override {
     ivalid.SetInstant(t);
     data = {};
+    generatedPlants = false;
     mesh.FreeAll();
     try {
       auto *node = pblock2->GetINode(ground, t);
@@ -175,6 +185,7 @@ public:
       int type = pblock2->GetInt(plantType, t);
       if (snapshot(node, t, surface)) {
         if (type > 0 && type <= 11) {
+          generatedPlants = true;
           cfg.density *= flf::library[type].density;
           cfg.weights = {1, 1};
           double h = pblock2->GetFloat(plantHeight, t);
@@ -294,6 +305,8 @@ public:
   }
   int RenderBegin(TimeValue t, ULONG flags) override {
     int r = SimpleObject2::RenderBegin(t, flags);
+    // Refresh even if the terrain was edited without advancing time.
+    ivalid.SetEmpty();
     UpdateMesh(t);
     return r;
   }
@@ -318,24 +331,22 @@ public:
     OutputDebugStringW(L"Forest Lite Fast: single mesh requested\n");
     del = FALSE;
     UpdateMesh(t);
-    size_t nv = 0, nf = 0;
-    for (auto &p : data.items) {
-      auto &src = models[p.model];
-      nv += src.getNumVerts();
-      nf += src.getNumFaces();
-      if (nv > 2000000 || nf > 2000000) {
-        OutputDebugStringW(L"Forest Lite Fast: single mesh budget exceeded\n");
-        return &empty;
-      }
-    }
-    if (!nf)
-      return &empty;
+    std::array<flf::Size,4> sizes{};
+    for (int j=0;j<(generatedPlants?4:2);++j)
+      sizes[j]={size_t(models[j].getNumVerts()),size_t(models[j].getNumFaces())};
+    const auto plan=flf::planMesh(data.items,sizes,generatedPlants);
+    wchar_t report[192];
+    std::swprintf(report,192,L"Forest Lite Fast: combined %zu/%zu instances, %zu vertices, %zu faces\n",
+                  plan.models.size(),data.items.size(),plan.vertices,plan.faces);
+    OutputDebugStringW(report);
+    if (!plan.faces) return &empty;
     auto out = std::make_unique<Mesh>();
-    out->setNumVerts(int(nv));
-    out->setNumFaces(int(nf));
+    out->setNumVerts(int(plan.vertices));
+    out->setNumFaces(int(plan.faces));
     int vi = 0, fi = 0;
-    for (auto &p : data.items) {
-      auto &src = models[p.model];
+    for (size_t index=0;index<plan.models.size();++index) {
+      const auto &p = data.items[index];
+      auto &src = models[plan.models[index]];
       auto tm = transform(p);
       for (int i = 0; i < src.getNumVerts(); i++)
         out->setVert(vi + i, src.verts[i] * tm);
