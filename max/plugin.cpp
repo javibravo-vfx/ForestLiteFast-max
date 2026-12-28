@@ -1,5 +1,5 @@
 #include <max.h>
-#include "forest.hpp"
+#include "biomes.hpp"
 #include <iparamb2.h>
 #include <memory>
 #include <simpobj.h>
@@ -31,7 +31,7 @@ enum Params {
   maxScale,
   weightA,
   weightB,
-  preview
+  preview, biomeMode
 };
 ParamBlockDesc2
     pb(0, L"settings", 1, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI, 0, 100, 1, 0, 0,
@@ -51,7 +51,9 @@ ParamBlockDesc2
        weightB, L"weightB", TYPE_FLOAT, 0, 10, p_default, 1.f, p_range, 0.f,
        1000.f, p_ui, TYPE_SPINNER, EDITTYPE_FLOAT, 120, 121, .1f, p_end,
        preview, L"previewPercent", TYPE_INT, 0, 11, p_default, 10, p_range, 1,
-       100, p_ui, TYPE_SPINNER, EDITTYPE_INT, 122, 123, 1.f, p_end, p_end);
+       100, p_ui, TYPE_SPINNER, EDITTYPE_INT, 122, 123, 1.f, p_end,
+       biomeMode, L"biome", TYPE_INT, 0, 12, p_default, 0, p_range, 0, 3,
+       p_ui, TYPE_RADIO, 4, 130, 131, 132, 133, p_end, p_end);
 class Place : public CreateMouseCallBack {
 public:
   int proc(ViewExp *, int msg, int point, int, IPoint2, Matrix3 &tm) override {
@@ -148,7 +150,17 @@ public:
           auto &f = surface.faces[i];
           tris.push_back({v(f.v[0]), v(f.v[1]), v(f.v[2])});
         }
-        data = flf::generate(tris, cfg);
+        auto height = [](Mesh& model) -> double {
+          if (!model.getNumVerts()) return 0;
+          float low=model.verts[0].z, high=low;
+          for(int k=1;k<model.getNumVerts();++k) {
+            low=std::min(low,model.verts[k].z);
+            high=std::max(high,model.verts[k].z);
+          }
+          return double(high)-low;
+        };
+        data = flf::populate(tris, cfg, pblock2->GetInt(biomeMode,t),
+                             height(models[0]),height(models[1]));
       }
       int n = std::clamp(
           int(data.items.size() * pblock2->GetInt(preview, t) / 100), 1, 50000);

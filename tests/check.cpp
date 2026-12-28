@@ -1,4 +1,4 @@
-#include "forest.hpp"
+#include "biomes.hpp"
 #include <chrono>
 #include <iostream>
 using namespace flf;
@@ -49,6 +49,28 @@ int main() {
     }
   c = Config{};
   c.weights = {3, 2, 1};
+  for(int mode=1;mode<=3;mode++){
+    auto h=habitats[mode-1];
+    Config opt;
+    opt.weights={1,1};
+    opt.lo=opt.hi=1;
+    auto pop=populate(scene,opt,mode,2,1);
+    check(pop.items.size()>10);
+    check(pop.items==populate(scene,opt,mode,2,1).items);
+    for(size_t i=0;i<pop.items.size();i++){
+      auto p=pop.items[i];
+      check(std::abs(p.scale-(p.model?h.b:h.a/2))<.0001);
+      for(size_t j=0;j<i;j++){
+        auto q=pop.items[j];
+        check(std::hypot(p.x-q.x,p.y-q.y)>=h.gap-.0001);
+      }
+    }
+    auto cm=scene;
+    for(auto& t:cm){t.a=t.a*100;t.b=t.b*100;t.c=t.c*100;}
+    opt.metersPerUnit=.01;
+    check(populate(cm,opt,mode,200,100).items.size()==pop.items.size());
+    std::cout<<"Biome "<<mode<<" per hectare: "<<pop.items.size()<<"\n";
+  }
   for (int d : {1, 10, 100}) {
     c.density = d;
     std::vector<double> times;

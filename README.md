@@ -1,6 +1,6 @@
-# Forest Lite Fast 0.1.0 alpha · 3ds Max 2027
+# Forest Lite Fast 0.2.0 experimental · 3ds Max 2027
 
-Prototipo en C++20. El motor se compiló y probó en Linux. El módulo de Max, la interfaz, el script de escena y el render requieren validación en Windows. No incluye binarios ni SDK propietarios.
+Prototipo en C++20. El motor se compiló y probó en Linux. La carga en Max, la interfaz, el script de escena y el render requieren validación en Windows. No incluye binarios ni SDK propietarios.
 
 ## Compilar en Windows x64
 
@@ -30,3 +30,22 @@ Antes de escalar, comparar tiempos de traducción y RAM de Max y VRAM con 100, 1
     ./build/check_forest
 
 benchmark.txt registra la mediana de 11 ejecuciones en Linux x64 con GCC 14.2, Release, 20.000 triángulos y tres pesos. Incluye tabla de áreas y generación con hasta ocho hilos. Los bytes corresponden al vector de instancias, sin memoria temporal, geometría, Max ni render. Las pruebas incluyen pesos nulos, relación de áreas, conversión de unidades, semilla, prefijo al limitar cantidad y comparación exacta entre uno y varios hilos.
+
+## Biomes experimentales
+
+En un plano de 100 × 100 m, elegí A como vegetación alta y B como baja. Usá objetos con el pivote en la base, eje vertical Z y Reset XForm. El modo Custom conserva la escala original y la densidad por m². En Forest, Jungle y Arid, poné Density en 1 para empezar y Preview en 100. Density multiplica la cantidad de candidatos antes de filtrar claros y separación. Los límites de escala multiplican las alturas de esta tabla.
+
+| Ambiente | Altura A | Altura B | Distancia mínima XY | Tamaño de manchas |
+|---|---:|---:|---:|---:|
+| Forest | 16 m | 2,5 m | 2,4 m | 19 m |
+| Jungle | 24 m | 4 m | 1,25 m | 11 m |
+| Arid | 2,1 m | 0,55 m | 1,7 m | 8 m |
+
+Valores de dirección artística. Usá tus propios modelos. Las mallas planas mantienen la escala original. El filtro separa pivotes en planta y puede permitir solapamientos de copas. El millón de candidatos se limita antes de filtrar. La prueba demo usa Custom y modelos simples para validar el render.
+
+## Próximos módulos propuestos
+
+1. LOD según tamaño en píxeles, con variantes por especie y pivote común. Para planos animados, precalcular el mayor tamaño por instancia en el rango con handles y fijar el nivel durante la toma. Validar continuidad en sombras y reflejos.
+2. Generación externa de variantes. Evaluar [EZ-Tree](https://github.com/dgreenheck/ez-tree) mediante GLB, comprobar materiales, ejes, escala y derechos de texturas. Identificar especie, semilla, altura adulta, radio de copa y variantes LOD. Conservar selección manual de meshes.
+3. Crecimiento por splines con control animable de distancia recorrida, atracción a superficie, nacimiento de ramas y hojas por edad local. Cachear ramificaciones para poder saltar de frame sin alterar el resultado.
+4. Heightfield opcional en metros con importación de alturas, erosión hidráulica y térmica, y máscaras de humedad, flujo, sedimento y pendiente. Compartir las máscaras con los biomas y permitir usar una malla existente sin calcular terreno.
