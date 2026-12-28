@@ -160,9 +160,9 @@ public:
         auto p = data.items.empty() ? flf::Instance{0, 0, 0, 0, 1, 0}
                                     : data.items[i];
         auto m = transform(p);
-        mesh.setVert(i * 3, Point3(-radius, 0, 0) * m);
-        mesh.setVert(i * 3 + 1, Point3(radius, 0, 0) * m);
-        mesh.setVert(i * 3 + 2, Point3(0, radius * 2, radius) * m);
+        mesh.setVert(i * 3, Point3(-radius, 0.f, 0.f) * m);
+        mesh.setVert(i * 3 + 1, Point3(radius, 0.f, 0.f) * m);
+        mesh.setVert(i * 3 + 2, Point3(0.f, radius * 2, radius) * m);
         auto &f = mesh.faces[i];
         f.setVerts(i * 3, i * 3 + 1, i * 3 + 2);
         f.setEdgeVisFlags(1, 1, 1);
