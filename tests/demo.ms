@@ -19,6 +19,6 @@
   forest.wirecolor = color 70 208 140
   select forest
   max zoomext sel all
-  format "Forest Lite Fast: expected 100 preview faces, got %\n" ((snapshotAsMesh forest).numfaces)
+  format "Forest Lite Fast: preview triangles for 100 objects, got %\n" ((snapshotAsMesh forest).numfaces)
  )
 )
