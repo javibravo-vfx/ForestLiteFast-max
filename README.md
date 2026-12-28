@@ -1,8 +1,27 @@
 <p align="center"><img src="assets/ForestLiteFast.png" width="104" alt="Forest Lite Fast"></p>
 
-# Forest Lite Fast 0.4.1 experimental · 3ds Max 2027
+# Forest Lite Fast 0.5.0 experimental · 3ds Max 2027
 
 Cerrá Max y actualizá Forest Lite Fast desde Studio Installer. Evitá cargar una segunda copia manual del DLO.
+
+## Placement · 0.5.0
+
+Los paneles usan 108 unidades de diálogo. Max decide el número de columnas según el ancho del Command Panel y la escala de Windows. El plugin no cambia la disposición global de Max.
+
+Elegí primero las plantas o modelos. El selector Placement cambia el origen de los puntos y mantiene la mezcla por pesos. Para los modos guiados, Preview al 100 % sirve para ver toda la secuencia hasta el límite de geometría.
+
+| Modo | Entrada y uso |
+|---|---|
+| Surface | Modo original. Elegí Terrain. Density, Clusters y Gap regulan candidatos y separación. |
+| Image | Elegí Terrain y Load density image. PNG, BMP, JPEG o TIFF en gris. Se ajusta al rectángulo XY del terreno en coordenadas de mundo. Blanco conserva los candidatos, negro los elimina, gris expresa probabilidad. Threshold descarta tonos inferiores en la escala 0–1. Repeat aplica repetición en ambos ejes y Angle rota el mapa en grados. Invert invierte el sentido. |
+| Path | En Guide elegí una forma con una o más splines. Step es la separación por longitud recorrida. Start desplaza el inicio y Side desplaza lateralmente en XY. Las unidades son metros. La curva se aproxima con 24 pasos por segmento. |
+| Reference | Guide puede ser un helper con hijos directos. Se usa el pivote de cada hijo o el del nodo si está solo. |
+| Particle Flow | En Guide elegí el emisor PF Source que exponga IParticleObjectExt. Toma posiciones al tiempo actual. Cada partícula usa su ID de nacimiento para conservar su variante cuando se reordena. |
+
+Path y Reference pueden orientar el eje X al rumbo de la guía en planta con Align to guide. Desactivado, el giro es aleatorio. Yaw suma una rotación en grados en los tres modos guiados. Estos modos usan posiciones 3D sin proyectar al terreno y omiten los controles de densidad, agrupamiento y separación mínima de superficie. El tope es un millón de puntos.
+
+La máscara se lee mediante WIC, hasta 64 megapíxeles, sin canal alfa ni UV. Se guarda la ruta, no los píxeles. Si no se puede leer no se generan instancias. Para reemplazar un archivo con el mismo nombre alterná Surface e Image o iniciá un nuevo render. La lectura inicial es síncrona. Conservá los archivos en una ruta accesible a los nodos de render. En Particle Flow, la orientación y la escala de las partículas no se transfieren. No se comprobó el resultado en una sesión interactiva de Max.
+
 
 El rollout **About** muestra la versión instalada y los accesos al repositorio y a la última versión publicada. Para instalarla, cerrá Max y usá Studio Installer.
 
@@ -66,4 +85,3 @@ benchmark.txt registra la mediana de 11 ejecuciones en Linux x64 con GCC 14.2, R
 2. Generación externa de variantes. Evaluar [EZ-Tree](https://github.com/dgreenheck/ez-tree) mediante GLB, comprobar materiales, ejes, escala y derechos de texturas. Identificar especie, semilla, altura adulta, radio de copa y variantes LOD. Conservar selección manual de meshes.
 3. Crecimiento por splines con control animable de distancia recorrida, atracción a superficie, nacimiento de ramas y hojas por edad local. Cachear ramificaciones para poder saltar de frame sin alterar el resultado.
 4. Heightfield opcional en metros con importación de alturas, erosión hidráulica y térmica, y máscaras de humedad, flujo, sedimento y pendiente. Compartir las máscaras con los biomas y permitir usar una malla existente sin calcular terreno.
-

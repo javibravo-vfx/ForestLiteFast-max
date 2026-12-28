@@ -1,6 +1,24 @@
 #include <windows.h>
 STRINGTABLE
 BEGIN
+ 7 "Placement"
+ 75 "Mode"
+ 76 "Guide"
+ 80 "Surface"
+ 81 "Image"
+ 82 "Path"
+ 83 "Reference"
+ 84 "Particle Flow"
+ 85 "Step"
+ 86 "Start"
+ 87 "Side"
+ 88 "Align"
+ 89 "Yaw"
+ 90 "Mask"
+ 91 "Invert"
+ 92 "Threshold"
+ 93 "Repeat"
+ 94 "Angle"
  1 "Forest Lite Fast"
  2 "Plant source"
  3 "Models & weights"
@@ -32,143 +50,177 @@ BEGIN
  30 "Density"
  31 "Absolute rate"
  32 "Seed"
- 33 "Min gap (m)"
+ 33 "Gap (m)"
  34 "Clusters %"
- 35 "Patch size (m)"
+ 35 "Patch (m)"
  36 "Min scale"
  37 "Max scale"
- 38 "Height 1 (m)"
- 39 "Height 2 (m)"
- 40 "Width (mm)"
- 41 "Bend factor"
- 42 "Dry % (-1 auto)"
+ 38 "H1 (m)"
+ 39 "H2 (m)"
+ 40 "Width mm"
+ 41 "Bend"
+ 42 "Dry %"
  43 "Preview %"
- 44 "Faces (x1000)"
- 45 "Items (x1000)"
- 46 "LOD camera"
- 47 "LOD m (0 off)"
+ 44 "Faces (k)"
+ 45 "Items (k)"
+ 46 "Camera"
+ 47 "LOD (m)"
  48 "Legacy biome"
 END
-100 DIALOGEX 0,0,146,62
+100 DIALOGEX 0,0,108,62
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
- LTEXT "Terrain",-1,4,6,70,12
- CONTROL "Pick",101,"CustButton",WS_TABSTOP,72,4,70,14
- LTEXT "Load preset",-1,4,24,66,11
- COMBOBOX 300,72,22,70,105,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
- LTEXT "Presets replace settings. Undo: Ctrl+Z",-1,4,42,139,19
+ LTEXT "Terrain",-1,4,6,49,12
+ CONTROL "Pick",101,"CustButton",WS_TABSTOP,54,4,51,14
+ LTEXT "Preset",-1,4,24,49,11
+ COMBOBOX 300,54,22,51,105,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ LTEXT "Apply once. Ctrl+Z to undo.",-1,4,42,101,19
 END
-101 DIALOGEX 0,0,146,91
+101 DIALOGEX 0,0,108,91
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
- LTEXT "Plant 1",-1,4,6,70,12
- COMBOBOX 140,72,4,70,155,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
- LTEXT "Weight 1",-1,4,24,70,12
- CONTROL "",180,"CustEdit",WS_TABSTOP,72,22,58,12
- CONTROL "",181,"SpinnerControl",0,130,22,12,12
- LTEXT "Plant 2",-1,4,42,70,12
- COMBOBOX 141,72,40,70,155,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
- LTEXT "Weight 2",-1,4,60,70,12
- CONTROL "",182,"CustEdit",WS_TABSTOP,72,58,58,12
- CONTROL "",183,"SpinnerControl",0,130,58,12,12
- LTEXT "Both off uses Models A/B",-1,4,76,139,12
+ LTEXT "Plant 1",-1,4,6,49,12
+ COMBOBOX 140,54,4,51,155,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ LTEXT "Weight 1",-1,4,24,49,12
+ CONTROL "",180,"CustEdit",WS_TABSTOP,54,22,39,12
+ CONTROL "",181,"SpinnerControl",0,93,22,12,12
+ LTEXT "Plant 2",-1,4,42,49,12
+ COMBOBOX 141,54,40,51,155,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ LTEXT "Weight 2",-1,4,60,49,12
+ CONTROL "",182,"CustEdit",WS_TABSTOP,54,58,39,12
+ CONTROL "",183,"SpinnerControl",0,93,58,12,12
+ LTEXT "Off + Off = models",-1,4,76,101,12
 END
-102 DIALOGEX 0,0,146,94
+102 DIALOGEX 0,0,108,94
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
- AUTOCHECKBOX "Mix models with plants",184,4,4,138,12,WS_TABSTOP
- LTEXT "Model A",-1,4,24,70,12
- CONTROL "Pick",102,"CustButton",WS_TABSTOP,72,22,70,14
- LTEXT "Weight A",-1,4,42,70,12
- CONTROL "",118,"CustEdit",WS_TABSTOP,72,40,58,12
- CONTROL "",119,"SpinnerControl",0,130,40,12,12
- LTEXT "Model B",-1,4,60,70,12
- CONTROL "Pick",103,"CustButton",WS_TABSTOP,72,58,70,14
- LTEXT "Weight B",-1,4,78,70,12
- CONTROL "",120,"CustEdit",WS_TABSTOP,72,76,58,12
- CONTROL "",121,"SpinnerControl",0,130,76,12,12
+ AUTOCHECKBOX "Include models",184,4,4,101,12,WS_TABSTOP
+ LTEXT "Model A",-1,4,24,49,12
+ CONTROL "Pick",102,"CustButton",WS_TABSTOP,54,22,51,14
+ LTEXT "Weight A",-1,4,42,49,12
+ CONTROL "",118,"CustEdit",WS_TABSTOP,54,40,39,12
+ CONTROL "",119,"SpinnerControl",0,93,40,12,12
+ LTEXT "Model B",-1,4,60,49,12
+ CONTROL "Pick",103,"CustButton",WS_TABSTOP,54,58,51,14
+ LTEXT "Weight B",-1,4,78,49,12
+ CONTROL "",120,"CustEdit",WS_TABSTOP,54,76,39,12
+ CONTROL "",121,"SpinnerControl",0,93,76,12,12
 END
-103 DIALOGEX 0,0,146,102
+103 DIALOGEX 0,0,108,102
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
- LTEXT "Density",-1,4,6,70,12
- CONTROL "",110,"CustEdit",WS_TABSTOP,72,4,58,12
- CONTROL "",111,"SpinnerControl",0,130,4,12,12
- AUTOCHECKBOX "Use items per m2 for plants",185,4,20,138,12,WS_TABSTOP
- LTEXT "Seed",-1,4,38,70,12
- CONTROL "",112,"CustEdit",WS_TABSTOP,72,36,58,12
- CONTROL "",113,"SpinnerControl",0,130,36,12,12
- LTEXT "Min gap (m)",-1,4,54,70,12
- CONTROL "",186,"CustEdit",WS_TABSTOP,72,52,58,12
- CONTROL "",187,"SpinnerControl",0,130,52,12,12
- LTEXT "Clusters %",-1,4,70,70,12
- CONTROL "",188,"CustEdit",WS_TABSTOP,72,68,58,12
- CONTROL "",189,"SpinnerControl",0,130,68,12,12
- LTEXT "Patch size (m)",-1,4,86,70,12
- CONTROL "",190,"CustEdit",WS_TABSTOP,72,84,58,12
- CONTROL "",191,"SpinnerControl",0,130,84,12,12
+ LTEXT "Density",-1,4,6,49,12
+ CONTROL "",110,"CustEdit",WS_TABSTOP,54,4,39,12
+ CONTROL "",111,"SpinnerControl",0,93,4,12,12
+ AUTOCHECKBOX "Items / m2",185,4,20,101,12,WS_TABSTOP
+ LTEXT "Seed",-1,4,38,49,12
+ CONTROL "",112,"CustEdit",WS_TABSTOP,54,36,39,12
+ CONTROL "",113,"SpinnerControl",0,93,36,12,12
+ LTEXT "Gap (m)",-1,4,54,49,12
+ CONTROL "",186,"CustEdit",WS_TABSTOP,54,52,39,12
+ CONTROL "",187,"SpinnerControl",0,93,52,12,12
+ LTEXT "Clusters %",-1,4,70,49,12
+ CONTROL "",188,"CustEdit",WS_TABSTOP,54,68,39,12
+ CONTROL "",189,"SpinnerControl",0,93,68,12,12
+ LTEXT "Patch (m)",-1,4,86,49,12
+ CONTROL "",190,"CustEdit",WS_TABSTOP,54,84,39,12
+ CONTROL "",191,"SpinnerControl",0,93,84,12,12
 END
-104 DIALOGEX 0,0,146,133
+104 DIALOGEX 0,0,108,133
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
- LTEXT "Min scale",-1,4,6,70,12
- CONTROL "",114,"CustEdit",WS_TABSTOP,72,4,58,12
- CONTROL "",115,"SpinnerControl",0,130,4,12,12
- LTEXT "Max scale",-1,4,22,70,12
- CONTROL "",116,"CustEdit",WS_TABSTOP,72,20,58,12
- CONTROL "",117,"SpinnerControl",0,130,20,12,12
- LTEXT "Height 1 (m)",-1,4,38,70,12
- CONTROL "",160,"CustEdit",WS_TABSTOP,72,36,58,12
- CONTROL "",161,"SpinnerControl",0,130,36,12,12
- LTEXT "Height 2 (m)",-1,4,54,70,12
- CONTROL "",192,"CustEdit",WS_TABSTOP,72,52,58,12
- CONTROL "",193,"SpinnerControl",0,130,52,12,12
- LTEXT "Width (mm)",-1,4,70,70,12
- CONTROL "",162,"CustEdit",WS_TABSTOP,72,68,58,12
- CONTROL "",163,"SpinnerControl",0,130,68,12,12
- LTEXT "Bend factor",-1,4,86,70,12
- CONTROL "",164,"CustEdit",WS_TABSTOP,72,84,58,12
- CONTROL "",165,"SpinnerControl",0,130,84,12,12
- LTEXT "Dry % (-1 auto)",-1,4,102,70,12
- CONTROL "",166,"CustEdit",WS_TABSTOP,72,100,58,12
- CONTROL "",167,"SpinnerControl",0,130,100,12,12
- LTEXT "Height / width 0 = automatic",-1,4,118,138,12
+ LTEXT "Min scale",-1,4,6,49,12
+ CONTROL "",114,"CustEdit",WS_TABSTOP,54,4,39,12
+ CONTROL "",115,"SpinnerControl",0,93,4,12,12
+ LTEXT "Max scale",-1,4,22,49,12
+ CONTROL "",116,"CustEdit",WS_TABSTOP,54,20,39,12
+ CONTROL "",117,"SpinnerControl",0,93,20,12,12
+ LTEXT "H1 (m)",-1,4,38,49,12
+ CONTROL "",160,"CustEdit",WS_TABSTOP,54,36,39,12
+ CONTROL "",161,"SpinnerControl",0,93,36,12,12
+ LTEXT "H2 (m)",-1,4,54,49,12
+ CONTROL "",192,"CustEdit",WS_TABSTOP,54,52,39,12
+ CONTROL "",193,"SpinnerControl",0,93,52,12,12
+ LTEXT "Width mm",-1,4,70,49,12
+ CONTROL "",162,"CustEdit",WS_TABSTOP,54,68,39,12
+ CONTROL "",163,"SpinnerControl",0,93,68,12,12
+ LTEXT "Bend",-1,4,86,49,12
+ CONTROL "",164,"CustEdit",WS_TABSTOP,54,84,39,12
+ CONTROL "",165,"SpinnerControl",0,93,84,12,12
+ LTEXT "Dry %",-1,4,102,49,12
+ CONTROL "",166,"CustEdit",WS_TABSTOP,54,100,39,12
+ CONTROL "",167,"SpinnerControl",0,93,100,12,12
+ LTEXT "0 = auto size",-1,4,118,101,12
 END
-105 DIALOGEX 0,0,146,92
+105 DIALOGEX 0,0,108,92
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
- LTEXT "Preview %",-1,4,6,70,12
- CONTROL "",122,"CustEdit",WS_TABSTOP,72,4,58,12
- CONTROL "",123,"SpinnerControl",0,130,4,12,12
- LTEXT "Faces (x1000)",-1,4,22,70,12
- CONTROL "",194,"CustEdit",WS_TABSTOP,72,20,58,12
- CONTROL "",195,"SpinnerControl",0,130,20,12,12
- LTEXT "Items (x1000)",-1,4,38,70,12
- CONTROL "",196,"CustEdit",WS_TABSTOP,72,36,58,12
- CONTROL "",197,"SpinnerControl",0,130,36,12,12
- LTEXT "LOD camera",-1,4,58,70,12
- CONTROL "Pick",175,"CustButton",WS_TABSTOP,72,56,70,14
- LTEXT "LOD m (0 off)",-1,4,76,70,12
- CONTROL "",168,"CustEdit",WS_TABSTOP,72,74,58,12
- CONTROL "",169,"SpinnerControl",0,130,74,12,12
+ LTEXT "Preview %",-1,4,6,49,12
+ CONTROL "",122,"CustEdit",WS_TABSTOP,54,4,39,12
+ CONTROL "",123,"SpinnerControl",0,93,4,12,12
+ LTEXT "Faces (k)",-1,4,22,49,12
+ CONTROL "",194,"CustEdit",WS_TABSTOP,54,20,39,12
+ CONTROL "",195,"SpinnerControl",0,93,20,12,12
+ LTEXT "Items (k)",-1,4,38,49,12
+ CONTROL "",196,"CustEdit",WS_TABSTOP,54,36,39,12
+ CONTROL "",197,"SpinnerControl",0,93,36,12,12
+ LTEXT "Camera",-1,4,58,49,12
+ CONTROL "Pick",175,"CustButton",WS_TABSTOP,54,56,51,14
+ LTEXT "LOD (m)",-1,4,76,49,12
+ CONTROL "",168,"CustEdit",WS_TABSTOP,54,74,39,12
+ CONTROL "",169,"SpinnerControl",0,93,74,12,12
 END
 
 410 BITMAP "ForestLiteFast.bmp"
-106 DIALOGEX 0,0,146,149
+106 DIALOGEX 0,0,108,149
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 8,"MS Shell Dlg"
 BEGIN
- CONTROL "",400,"Static",SS_OWNERDRAW,41,5,64,52
- CTEXT "Forest Lite Fast",401,3,61,140,11
- CTEXT "Developed by Javi Bravo",-1,3,74,140,11
- PUSHBUTTON "GitHub",402,12,89,122,14
- PUSHBUTTON "Check for updates",403,12,106,122,14
- CTEXT "Update via Studio Installer",-1,3,126,140,15
+ CONTROL "",400,"Static",SS_OWNERDRAW,22,5,64,52
+ CTEXT "Forest Lite Fast",401,3,61,102,11
+ CTEXT "Developed by Javi Bravo",-1,3,74,102,11
+ PUSHBUTTON "GitHub",402,4,89,100,14
+ PUSHBUTTON "Check for updates",403,4,106,100,14
+ CTEXT "Use Studio Installer",-1,3,126,102,15
+END
+
+107 DIALOGEX 0,0,108,215
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
+FONT 8,"MS Shell Dlg"
+BEGIN
+ COMBOBOX 500,3,3,102,110,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ LTEXT "Guide",-1,3,23,39,11
+ CONTROL "Pick",501,"CustButton",WS_TABSTOP,44,20,61,14
+ AUTOCHECKBOX "Align to guide",508,3,83,102,12,WS_TABSTOP
+ PUSHBUTTON "Load density image",515,3,115,102,14
+ CONTROL "",514,"CustEdit",ES_AUTOHSCROLL | WS_TABSTOP,3,131,102,12
+ AUTOCHECKBOX "Invert image",516,3,146,102,12,WS_TABSTOP
+ LTEXT "Step (m)",-1,3,38,49,11
+ CONTROL "",502,"CustEdit",WS_TABSTOP,54,36,39,12
+ CONTROL "",503,"SpinnerControl",0,93,36,12,12
+ LTEXT "Start (m)",-1,3,54,49,11
+ CONTROL "",504,"CustEdit",WS_TABSTOP,54,52,39,12
+ CONTROL "",505,"SpinnerControl",0,93,52,12,12
+ LTEXT "Side (m)",-1,3,70,49,11
+ CONTROL "",506,"CustEdit",WS_TABSTOP,54,68,39,12
+ CONTROL "",507,"SpinnerControl",0,93,68,12,12
+ LTEXT "Yaw (deg)",-1,3,100,49,11
+ CONTROL "",509,"CustEdit",WS_TABSTOP,54,98,39,12
+ CONTROL "",510,"SpinnerControl",0,93,98,12,12
+ LTEXT "Threshold",-1,3,162,49,11
+ CONTROL "",517,"CustEdit",WS_TABSTOP,54,160,39,12
+ CONTROL "",518,"SpinnerControl",0,93,160,12,12
+ LTEXT "Repeat",-1,3,178,49,11
+ CONTROL "",519,"CustEdit",WS_TABSTOP,54,176,39,12
+ CONTROL "",520,"SpinnerControl",0,93,176,12,12
+ LTEXT "Angle",-1,3,194,49,11
+ CONTROL "",521,"CustEdit",WS_TABSTOP,54,192,39,12
+ CONTROL "",522,"SpinnerControl",0,93,192,12,12
 END
