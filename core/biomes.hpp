@@ -23,14 +23,15 @@ inline double patchNoise(double x, double y, uint32_t seed) {
 }
 inline Result populate(const std::vector<Triangle> &tris, Config cfg, int mode,
                        double heightA, double heightB, double gap = 0,
-                       double patch = 5, double clustering = 0) {
+                       double patch = 5, double clustering = 0,
+                       Result *prepared = nullptr) {
   bool legacy = mode >= 1 && mode <= 3;
   if (!legacy && gap <= 0 && clustering <= 0)
-    return generate(tris, cfg);
+    return prepared ? std::move(*prepared) : generate(tris, cfg);
   auto h = legacy ? habitats[mode - 1]
                   : Habitat{1, gap, std::max(.01, patch), 1 - clustering, 0, 0};
   cfg.density *= h.density;
-  auto out = generate(tris, cfg);
+  auto out = prepared ? std::move(*prepared) : generate(tris, cfg);
   // Use cells smaller than the exclusion radius. Each holds at most one stem.
   std::unordered_map<uint64_t, size_t> cells;
   auto key = [](int64_t x, int64_t y) {

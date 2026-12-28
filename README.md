@@ -1,8 +1,20 @@
 <p align="center"><img src="assets/ForestLiteFast.png" width="104" alt="Forest Lite Fast"></p>
 
-# Forest Lite Fast 0.5.0 experimental · 3ds Max 2027
+# Forest Lite Fast 0.6.0 experimental · 3ds Max 2027
 
 Cerrá Max y actualizá Forest Lite Fast desde Studio Installer. Evitá cargar una segunda copia manual del DLO.
+
+## Patrones y guías · 0.6.0
+
+![Seis distribuciones de puntos en un terreno de 12 × 8 metros](assets/patterns.svg)
+
+1. Elegí un Terrain y una planta, por ejemplo Lawn. Usá Placement en Surface o Image. Abrí Paint & guides y activá Markers only para ver dirección y posición mediante pequeñas pirámides. Size controla el radio en metros. El render conserva sus modelos. Preview % y los límites de viewport siguen vigentes.
+2. En Patterns, Load pattern aplica una receta editable. Even grid, Orchard rows y Staggered usan Step X/Y en metros en lugar de Density. Angle gira la grilla y Jitter desplaza aleatoriamente las posiciones. Rows conserva mejor la alineación transversal. Meadow patches, Loose grove y Uniform random usan Density. Las recetas conservan las áreas y la pintura.
+3. En Areas & terrain elegí splines cerradas con Include y Exclude. Se proyectan en XY y admiten varios contornos en la misma forma. Los contornos anidados alternan interior y exterior. X quita el vínculo. Los contornos abiertos se ignoran. Slope min/max filtran la inclinación en grados respecto del plano horizontal. Filter world Z habilita alturas mínima y máxima en metros.
+4. En Species patches cada fuente tiene su escala de manchas independiente en metros. Cero desactiva su máscara. Las manchas eliminan candidatos, de modo que la mezcla final puede diferir de los pesos de origen.
+5. Para pintar desde cero activá Only painted areas. Seleccioná solo el Forest en Modify y pulsá Paint. Arrastrá para agregar, Ctrl para borrar y clic derecho para terminar. El círculo celeste o naranja muestra el radio. Sin Only painted areas empezás con cobertura completa y podés borrar o restaurar. Clear quita todas las pinceladas. El script de interacción está integrado en el DLO. El terreno debe admitir intersección de rayos. Probá primero en un plano pequeño.
+
+Las áreas y pinceladas se guardan en coordenadas XY de mundo, no siguen una deformación. La pintura filtra posiciones existentes, no crea puntos donde la densidad o la máscara los excluyen. Máximo de 10.000 muestras de pincel. La grilla toma la superficie superior por celda y admite hasta 4 millones de celdas candidatas y 80 millones de pruebas de triángulo. Si supera esos límites aumentá Step X/Y. Path, Reference y Particle Flow conservan sus posiciones propias. La interacción en Max y los renders requieren comprobación en Windows.
 
 ## Placement · 0.5.0
 

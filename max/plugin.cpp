@@ -4,7 +4,7 @@
 #include <commdlg.h>
 #include <wincodec.h>
 #include <wrl/client.h>
-#include "distribution.hpp"
+#include "layout.hpp"
 #include "biomes.hpp"
 #include "plants.hpp"
 #include "render_plan.hpp"
@@ -16,6 +16,7 @@
 #include <triobj.h>
 #include <units.h>
 #include <shellapi.h>
+bool startForestBrush();
 namespace {
 HINSTANCE module;
 const Class_ID cid(0x683b973a, 0x335fb087);
@@ -73,8 +74,121 @@ enum Params {
   maskInvert,
   maskThreshold,
   maskTiles,
-  maskAngle
+  maskAngle,
+  patternId,
+  cellX,
+  cellY,
+  gridAngle,
+  gridJitter,
+  inNode,
+  outNode,
+  slopeMin,
+  slopeMax,
+  heightFilter,
+  zMinM,
+  zMaxM,
+  patchOne,
+  patchTwo,
+  patchA,
+  patchB,
+  guidePreview,
+  guideRadius,
+  paintOnly,
+  brushM,
+  paintText
 };
+class LayoutUI final : public ParamMap2UserDlgProc {
+public:
+  void DeleteThis() override {}
+  INT_PTR DlgProc(TimeValue t, IParamMap2 *map, HWND h, UINT msg, WPARAM wp,
+                  LPARAM) override {
+    if (msg == WM_INITDIALOG) {
+      HWND box = GetDlgItem(h, 711);
+      if (box) {
+        for (auto label :
+             {L"Load pattern...", L"Even grid", L"Orchard rows", L"Staggered",
+              L"Meadow patches", L"Loose grove", L"Uniform random"})
+          SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        SendMessage(box, CB_SETCURSEL, 0, 0);
+      }
+      return FALSE;
+    }
+    if (msg != WM_COMMAND)
+      return FALSE;
+    int id = LOWORD(wp);
+    if (id == 713 && HIWORD(wp) == BN_CLICKED) {
+      if (!startForestBrush())
+        MessageBoxW(h, L"Could not start brush. Check MAXScript Listener.",
+                    title, MB_OK);
+      return TRUE;
+    }
+    if (id == 711 && HIWORD(wp) != CBN_SELCHANGE)
+      return FALSE;
+    if (id != 711 && id != 714 && id != 715 && id != 716)
+      return FALSE;
+    if (id == 714 &&
+        MessageBoxW(h, L"Clear all paint strokes?", title, MB_YESNO) != IDYES)
+      return TRUE;
+    auto *b = map->GetParamBlock();
+    int i = 0;
+    if (id == 711) {
+      HWND box = GetDlgItem(h, 711);
+      i = int(SendMessage(box, CB_GETCURSEL, 0, 0));
+      SendMessage(box, CB_SETCURSEL, 0, 0);
+      if (i < 1 || i > 6)
+        return FALSE;
+    }
+    bool own = !theHold.Holding();
+    if (own)
+      theHold.Begin();
+    if (id == 714) {
+      b->SetValue(paintText, t, _T(""));
+      b->SetValue(paintOnly, t, 0);
+    }
+    if (id == 715 || id == 716)
+      b->SetValue(id == 715 ? inNode : outNode, t,
+                  static_cast<INode *>(nullptr));
+    if (i) {
+      b->SetValue(patternId, t, i <= 3 ? i : 0);
+      b->SetValue(biomeMode, t, 0);
+      b->SetValue(cellX, t, i == 2 ? 3.f : 1.f);
+      b->SetValue(cellY, t, i == 2 ? 5.f : 1.f);
+      b->SetValue(gridAngle, t, 0.f);
+      b->SetValue(gridJitter, t, i == 2 ? 15.f : 0.f);
+      b->SetValue(clusterAmount, t, i == 4 ? 78.f : i == 5 ? 60.f : 0.f);
+      b->SetValue(patchSize, t, i == 4 ? 1.6f : i == 5 ? 14.f : 5.f);
+      b->SetValue(minGap, t, i == 5 ? 2.f : 0.f);
+    }
+    if (own)
+      theHold.Accept(_T("Forest distribution"));
+    map->Invalidate();
+    GetCOREInterface()->RedrawViews(t);
+    return TRUE;
+  }
+} layoutUI;
+std::vector<flf::Loop> shapeLoops(INode *n, TimeValue t, double unit) {
+  std::vector<flf::Loop> loops;
+  if (!n)
+    return loops;
+  auto *o = n->EvalWorldState(t).obj;
+  if (!o || o->SuperClassID() != SHAPE_CLASS_ID)
+    return loops;
+  PolyShape sh;
+  static_cast<ShapeObject *>(o)->MakePolyShape(t, sh, 12, FALSE);
+  auto tm = n->GetObjectTM(t);
+  for (int j = 0; j < sh.numLines; j++) {
+    auto &line = sh.lines[j];
+    if (!line.IsClosed() || line.numPts < 3)
+      continue;
+    auto &loop = loops.emplace_back();
+    for (int k = 0; k < line.numPts; k++) {
+      auto v = line.pts[k].p * tm;
+      loop.push_back({v.x * unit, v.y * unit, v.z * unit});
+    }
+  }
+  return loops;
+}
+
 class ModeUI final : public ParamMap2UserDlgProc {
 public:
   void DeleteThis() override {}
@@ -247,50 +361,53 @@ public:
 } presets;
 
 ParamBlockDesc2 pb(
-    0, L"settings", 1, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI | P_MULTIMAP, 0, 7,
-    0, 100, 1, 0, 0, &presets, 6, 107, 7, 0, 0, &modeUI, 1, 101, 2, 0, 0,
-    nullptr, 2, 102, 3, 0, 0, nullptr, 3, 103, 4, 0, 0, nullptr, 4, 104, 5, 0,
-    0, nullptr, 5, 105, 6, 0, 0, nullptr, ground, L"terrain", TYPE_INODE, 0, 20,
-    p_ui, 0, TYPE_PICKNODEBUTTON, 101, p_end, plantType, L"plantPreset",
-    TYPE_INT, 0, 21, p_default, 0, p_range, 0, 11, p_ui, 1, TYPE_INT_COMBOBOX,
-    140, 12, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, p_end, firstWeight,
-    L"plantWeight", TYPE_FLOAT, 0, 22, p_default, 1.0f, p_range, 0.0f, 10000.0f,
-    p_ui, 1, TYPE_SPINNER, EDITTYPE_FLOAT, 180, 181, 0.1f, p_end, secondType,
-    L"plant2", TYPE_INT, 0, 23, p_default, 0, p_range, 0, 11, p_ui, 1,
-    TYPE_INT_COMBOBOX, 141, 12, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
-    p_end, secondWeight, L"weight2", TYPE_FLOAT, 0, 24, p_default, 1.0f,
-    p_range, 0.0f, 10000.0f, p_ui, 1, TYPE_SPINNER, EDITTYPE_FLOAT, 182, 183,
-    0.1f, p_end, includeModels, L"mixModels", TYPE_BOOL, 0, 25, p_default,
-    FALSE, p_ui, 2, TYPE_SINGLECHECKBOX, 184, p_end, srcA, L"modelA",
-    TYPE_INODE, 0, 26, p_ui, 2, TYPE_PICKNODEBUTTON, 102, p_end, weightA,
-    L"weightA", TYPE_FLOAT, 0, 27, p_default, 1.0f, p_range, 0.0f, 10000.0f,
-    p_ui, 2, TYPE_SPINNER, EDITTYPE_FLOAT, 118, 119, 0.1f, p_end, srcB,
-    L"modelB", TYPE_INODE, 0, 28, p_ui, 2, TYPE_PICKNODEBUTTON, 103, p_end,
-    weightB, L"weightB", TYPE_FLOAT, 0, 29, p_default, 1.0f, p_range, 0.0f,
-    10000.0f, p_ui, 2, TYPE_SPINNER, EDITTYPE_FLOAT, 120, 121, 0.1f, p_end,
-    density, L"density", TYPE_FLOAT, 0, 30, p_default, 1.0f, p_range, 0.0f,
-    100000.0f, p_ui, 3, TYPE_SPINNER, EDITTYPE_FLOAT, 110, 111, 0.01f, p_end,
-    absoluteRate, L"itemsPerM2", TYPE_BOOL, 0, 31, p_default, FALSE, p_ui, 3,
-    TYPE_SINGLECHECKBOX, 185, p_end, seed, L"seed", TYPE_INT, 0, 32, p_default,
-    42, p_range, 0, 100000000, p_ui, 3, TYPE_SPINNER, EDITTYPE_INT, 112, 113,
-    1.0f, p_end, minGap, L"spacingM", TYPE_FLOAT, 0, 33, p_default, 0.0f,
-    p_range, 0.0f, 1000.0f, p_ui, 3, TYPE_SPINNER, EDITTYPE_FLOAT, 186, 187,
-    0.01f, p_end, clusterAmount, L"clustering", TYPE_FLOAT, 0, 34, p_default,
-    0.0f, p_range, 0.0f, 100.0f, p_ui, 3, TYPE_SPINNER, EDITTYPE_FLOAT, 188,
-    189, 1.0f, p_end, patchSize, L"patchM", TYPE_FLOAT, 0, 35, p_default, 5.0f,
-    p_range, 0.01f, 10000.0f, p_ui, 3, TYPE_SPINNER, EDITTYPE_FLOAT, 190, 191,
-    0.1f, p_end, minScale, L"minScale", TYPE_FLOAT, 0, 36, p_default, 0.8f,
-    p_range, 0.001f, 100.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 114, 115,
-    0.01f, p_end, maxScale, L"maxScale", TYPE_FLOAT, 0, 37, p_default, 1.2f,
-    p_range, 0.001f, 100.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 116, 117,
-    0.01f, p_end, plantHeight, L"plantHeight", TYPE_FLOAT, 0, 38, p_default,
-    0.0f, p_range, 0.0f, 60.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 160, 161,
-    0.01f, p_end, secondHeight, L"height2", TYPE_FLOAT, 0, 39, p_default, 0.0f,
-    p_range, 0.0f, 60.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 192, 193,
-    0.01f, p_end, bladeWidth, L"bladeWidth", TYPE_FLOAT, 0, 40, p_default, 0.0f,
-    p_range, 0.0f, 50.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 162, 163, 0.1f,
-    p_end, curvature, L"curvature", TYPE_FLOAT, 0, 41, p_default, 1.0f, p_range,
-    0.0f, 4.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 164, 165, 0.05f, p_end,
+    0, L"settings", 1, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI | P_MULTIMAP, 0, 11,
+    0, 100, 1, 0, 0, &presets, 6, 107, 7, 0, 0, &modeUI, 7, 108, 120, 0,
+    APPENDROLL_CLOSED, &layoutUI, 8, 109, 121, 0, APPENDROLL_CLOSED, &layoutUI,
+    9, 110, 122, 0, APPENDROLL_CLOSED, &layoutUI, 10, 111, 123, 0,
+    APPENDROLL_CLOSED, &layoutUI, 1, 101, 2, 0, 0, nullptr, 2, 102, 3, 0, 0,
+    nullptr, 3, 103, 4, 0, 0, nullptr, 4, 104, 5, 0, 0, nullptr, 5, 105, 6, 0,
+    0, nullptr, ground, L"terrain", TYPE_INODE, 0, 20, p_ui, 0,
+    TYPE_PICKNODEBUTTON, 101, p_end, plantType, L"plantPreset", TYPE_INT, 0, 21,
+    p_default, 0, p_range, 0, 11, p_ui, 1, TYPE_INT_COMBOBOX, 140, 12, 60, 61,
+    62, 63, 64, 65, 66, 67, 68, 69, 70, 71, p_end, firstWeight, L"plantWeight",
+    TYPE_FLOAT, 0, 22, p_default, 1.0f, p_range, 0.0f, 10000.0f, p_ui, 1,
+    TYPE_SPINNER, EDITTYPE_FLOAT, 180, 181, 0.1f, p_end, secondType, L"plant2",
+    TYPE_INT, 0, 23, p_default, 0, p_range, 0, 11, p_ui, 1, TYPE_INT_COMBOBOX,
+    141, 12, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, p_end,
+    secondWeight, L"weight2", TYPE_FLOAT, 0, 24, p_default, 1.0f, p_range, 0.0f,
+    10000.0f, p_ui, 1, TYPE_SPINNER, EDITTYPE_FLOAT, 182, 183, 0.1f, p_end,
+    includeModels, L"mixModels", TYPE_BOOL, 0, 25, p_default, FALSE, p_ui, 2,
+    TYPE_SINGLECHECKBOX, 184, p_end, srcA, L"modelA", TYPE_INODE, 0, 26, p_ui,
+    2, TYPE_PICKNODEBUTTON, 102, p_end, weightA, L"weightA", TYPE_FLOAT, 0, 27,
+    p_default, 1.0f, p_range, 0.0f, 10000.0f, p_ui, 2, TYPE_SPINNER,
+    EDITTYPE_FLOAT, 118, 119, 0.1f, p_end, srcB, L"modelB", TYPE_INODE, 0, 28,
+    p_ui, 2, TYPE_PICKNODEBUTTON, 103, p_end, weightB, L"weightB", TYPE_FLOAT,
+    0, 29, p_default, 1.0f, p_range, 0.0f, 10000.0f, p_ui, 2, TYPE_SPINNER,
+    EDITTYPE_FLOAT, 120, 121, 0.1f, p_end, density, L"density", TYPE_FLOAT, 0,
+    30, p_default, 1.0f, p_range, 0.0f, 100000.0f, p_ui, 3, TYPE_SPINNER,
+    EDITTYPE_FLOAT, 110, 111, 0.01f, p_end, absoluteRate, L"itemsPerM2",
+    TYPE_BOOL, 0, 31, p_default, FALSE, p_ui, 3, TYPE_SINGLECHECKBOX, 185,
+    p_end, seed, L"seed", TYPE_INT, 0, 32, p_default, 42, p_range, 0, 100000000,
+    p_ui, 3, TYPE_SPINNER, EDITTYPE_INT, 112, 113, 1.0f, p_end, minGap,
+    L"spacingM", TYPE_FLOAT, 0, 33, p_default, 0.0f, p_range, 0.0f, 1000.0f,
+    p_ui, 3, TYPE_SPINNER, EDITTYPE_FLOAT, 186, 187, 0.01f, p_end,
+    clusterAmount, L"clustering", TYPE_FLOAT, 0, 34, p_default, 0.0f, p_range,
+    0.0f, 100.0f, p_ui, 3, TYPE_SPINNER, EDITTYPE_FLOAT, 188, 189, 1.0f, p_end,
+    patchSize, L"patchM", TYPE_FLOAT, 0, 35, p_default, 5.0f, p_range, 0.01f,
+    10000.0f, p_ui, 3, TYPE_SPINNER, EDITTYPE_FLOAT, 190, 191, 0.1f, p_end,
+    minScale, L"minScale", TYPE_FLOAT, 0, 36, p_default, 0.8f, p_range, 0.001f,
+    100.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 114, 115, 0.01f, p_end,
+    maxScale, L"maxScale", TYPE_FLOAT, 0, 37, p_default, 1.2f, p_range, 0.001f,
+    100.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 116, 117, 0.01f, p_end,
+    plantHeight, L"plantHeight", TYPE_FLOAT, 0, 38, p_default, 0.0f, p_range,
+    0.0f, 60.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 160, 161, 0.01f, p_end,
+    secondHeight, L"height2", TYPE_FLOAT, 0, 39, p_default, 0.0f, p_range, 0.0f,
+    60.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 192, 193, 0.01f, p_end,
+    bladeWidth, L"bladeWidth", TYPE_FLOAT, 0, 40, p_default, 0.0f, p_range,
+    0.0f, 50.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 162, 163, 0.1f, p_end,
+    curvature, L"curvature", TYPE_FLOAT, 0, 41, p_default, 1.0f, p_range, 0.0f,
+    4.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 164, 165, 0.05f, p_end,
     dryAmount, L"dryAmount", TYPE_FLOAT, 0, 42, p_default, -1.0f, p_range,
     -1.0f, 100.0f, p_ui, 4, TYPE_SPINNER, EDITTYPE_FLOAT, 166, 167, 1.0f, p_end,
     preview, L"previewPercent", TYPE_INT, 0, 43, p_default, 50, p_range, 1, 100,
@@ -324,7 +441,45 @@ ParamBlockDesc2 pb(
     0, 93, p_default, 1.f, p_range, .01f, 1000.f, p_ui, 6, TYPE_SPINNER,
     EDITTYPE_FLOAT, 519, 520, .1f, p_end, maskAngle, L"maskAngle", TYPE_FLOAT,
     0, 94, p_default, 0.f, p_range, -360.f, 360.f, p_ui, 6, TYPE_SPINNER,
-    EDITTYPE_FLOAT, 521, 522, 1.f, p_end, p_end);
+    EDITTYPE_FLOAT, 521, 522, 1.f, p_end, patternId, L"patternId", TYPE_INT, 0,
+    150, p_default, 0, p_range, 0, 3, p_ui, 7, TYPE_INT_COMBOBOX, 712, 4, 125,
+    126, 127, 128, p_end, cellX, L"cellX", TYPE_FLOAT, 0, 151, p_default, 1.0f,
+    p_range, 0.001f, 10000.0f, p_ui, 7, TYPE_SPINNER, EDITTYPE_FLOAT, 802, 803,
+    0.1f, p_end, cellY, L"cellY", TYPE_FLOAT, 0, 152, p_default, 1.0f, p_range,
+    0.001f, 10000.0f, p_ui, 7, TYPE_SPINNER, EDITTYPE_FLOAT, 804, 805, 0.1f,
+    p_end, gridAngle, L"gridAngle", TYPE_FLOAT, 0, 153, p_default, 0.0f,
+    p_range, -360.0f, 360.0f, p_ui, 7, TYPE_SPINNER, EDITTYPE_FLOAT, 806, 807,
+    1.0f, p_end, gridJitter, L"gridJitter", TYPE_FLOAT, 0, 154, p_default, 0.0f,
+    p_range, 0.0f, 100.0f, p_ui, 7, TYPE_SPINNER, EDITTYPE_FLOAT, 808, 809,
+    1.0f, p_end, inNode, L"inNode", TYPE_INODE, 0, 155, p_ui, 8,
+    TYPE_PICKNODEBUTTON, 717, p_end, outNode, L"outNode", TYPE_INODE, 0, 156,
+    p_ui, 8, TYPE_PICKNODEBUTTON, 718, p_end, slopeMin, L"slopeMin", TYPE_FLOAT,
+    0, 157, p_default, 0.0f, p_range, 0.0f, 90.0f, p_ui, 8, TYPE_SPINNER,
+    EDITTYPE_FLOAT, 814, 815, 1.0f, p_end, slopeMax, L"slopeMax", TYPE_FLOAT, 0,
+    158, p_default, 90.0f, p_range, 0.0f, 90.0f, p_ui, 8, TYPE_SPINNER,
+    EDITTYPE_FLOAT, 816, 817, 1.0f, p_end, heightFilter, L"heightFilter",
+    TYPE_BOOL, 0, 159, p_default, FALSE, p_ui, 8, TYPE_SINGLECHECKBOX, 818,
+    p_end, zMinM, L"zMinM", TYPE_FLOAT, 0, 160, p_default, 0.0f, p_range,
+    -100000.0f, 100000.0f, p_ui, 8, TYPE_SPINNER, EDITTYPE_FLOAT, 820, 821,
+    0.1f, p_end, zMaxM, L"zMaxM", TYPE_FLOAT, 0, 161, p_default, 100.0f,
+    p_range, -100000.0f, 100000.0f, p_ui, 8, TYPE_SPINNER, EDITTYPE_FLOAT, 822,
+    823, 0.1f, p_end, patchOne, L"patchOne", TYPE_FLOAT, 0, 162, p_default,
+    0.0f, p_range, 0.0f, 10000.0f, p_ui, 9, TYPE_SPINNER, EDITTYPE_FLOAT, 824,
+    825, 0.1f, p_end, patchTwo, L"patchTwo", TYPE_FLOAT, 0, 163, p_default,
+    0.0f, p_range, 0.0f, 10000.0f, p_ui, 9, TYPE_SPINNER, EDITTYPE_FLOAT, 826,
+    827, 0.1f, p_end, patchA, L"patchA", TYPE_FLOAT, 0, 164, p_default, 0.0f,
+    p_range, 0.0f, 10000.0f, p_ui, 9, TYPE_SPINNER, EDITTYPE_FLOAT, 828, 829,
+    0.1f, p_end, patchB, L"patchB", TYPE_FLOAT, 0, 165, p_default, 0.0f,
+    p_range, 0.0f, 10000.0f, p_ui, 9, TYPE_SPINNER, EDITTYPE_FLOAT, 830, 831,
+    0.1f, p_end, guidePreview, L"guidePreview", TYPE_BOOL, 0, 166, p_default,
+    FALSE, p_ui, 10, TYPE_SINGLECHECKBOX, 832, p_end, guideRadius,
+    L"guideRadius", TYPE_FLOAT, 0, 167, p_default, 0.12f, p_range, 0.001f,
+    100.0f, p_ui, 10, TYPE_SPINNER, EDITTYPE_FLOAT, 834, 835, 0.01f, p_end,
+    paintOnly, L"paintOnly", TYPE_BOOL, 0, 168, p_default, FALSE, p_ui, 10,
+    TYPE_SINGLECHECKBOX, 836, p_end, brushM, L"brushM", TYPE_FLOAT, 0, 169,
+    p_default, 0.75f, p_range, 0.01f, 1000.0f, p_ui, 10, TYPE_SPINNER,
+    EDITTYPE_FLOAT, 838, 839, 0.05f, p_end, paintText, L"flfStrokes",
+    TYPE_STRING, 0, 170, p_default, _T(""), p_end, p_end);
 class Place : public CreateMouseCallBack {
 public:
   int proc(ViewExp *, int msg, int point, int, IPoint2, Matrix3 &tm) override {
@@ -571,11 +726,48 @@ public:
             }
             return double(high) - low;
           };
+          auto getF = [&](ParamID id) { return pblock2->GetFloat(id, t); };
+          flf::Layout rules;
+          rules.mixed = mixed;
+          rules.pattern = pblock2->GetInt(patternId, t);
+          rules.dx = getF(cellX);
+          rules.dy = getF(cellY);
+          rules.angle = getF(gridAngle) * .017453292519943295;
+          rules.jitter = getF(gridJitter) * .01;
+          rules.minSlope = getF(slopeMin);
+          rules.maxSlope = getF(slopeMax);
+          rules.elevation = pblock2->GetInt(heightFilter, t) != 0;
+          rules.low = getF(zMinM);
+          rules.high = getF(zMaxM);
+          rules.patches = {getF(patchOne), getF(patchTwo), getF(patchA),
+                           getF(patchB)};
+          rules.include =
+              shapeLoops(pblock2->GetINode(inNode, t), t, cfg.metersPerUnit);
+          rules.exclude =
+              shapeLoops(pblock2->GetINode(outNode, t), t, cfg.metersPerUnit);
+          rules.insideOnly = pblock2->GetInt(paintOnly, t) != 0;
+          if (auto text = pblock2->GetStr(paintText, t))
+            flf::parsePaint(rules, text);
+          std::vector<flf::Triangle> slopes;
+          if (!rules.pattern && (rules.minSlope > 0 || rules.maxSlope < 90))
+            for (auto &tri : tris)
+              if (flf::validSlope(tri, rules))
+                slopes.push_back(tri);
+          auto &candidates =
+              (!rules.pattern && (rules.minSlope > 0 || rules.maxSlope < 90))
+                  ? slopes
+                  : tris;
+          flf::Result grid;
+          if (rules.pattern)
+            grid = flf::lattice(tris, cfg, rules);
           data = flf::populate(
-              tris, cfg, mixed ? 0 : pblock2->GetInt(biomeMode, t),
+              candidates, cfg,
+              (mixed || rules.pattern) ? 0 : pblock2->GetInt(biomeMode, t),
               height(models[0]), height(models[1]),
               pblock2->GetFloat(minGap, t), pblock2->GetFloat(patchSize, t),
-              pblock2->GetFloat(clusterAmount, t) * .01);
+              pblock2->GetFloat(clusterAmount, t) * .01,
+              rules.pattern ? &grid : nullptr);
+
           if (mode == 1) {
             const wchar_t *file = pblock2->GetStr(maskPath, t);
             std::wstring name = file ? file : L"";
@@ -592,6 +784,7 @@ public:
             maskData = {};
             maskFile.clear();
           }
+          flf::filterLayout(data, cfg, rules);
         }
         auto *camera = pblock2->GetINode(lodNode, t);
         double cutoff = pblock2->GetFloat(lodMeters, t);
@@ -607,6 +800,34 @@ public:
           std::clamp(int(data.items.size() * pblock2->GetInt(preview, t) / 100),
                      1, std::max(1, pblock2->GetInt(viewLimit, t)) * 1000);
       int budget = std::max(10, pblock2->GetInt(viewBudget, t)) * 1000;
+      if (pblock2->GetInt(guidePreview, t) && !data.items.empty()) {
+        n = std::min(n, budget / 4);
+        mesh.setNumVerts(n * 5);
+        mesh.setNumFaces(n * 4);
+        float radius =
+            float(pblock2->GetFloat(guideRadius, t) / cfg.metersPerUnit);
+        for (int i = 0; i < n; i++) {
+          auto &pt = data.items[i];
+          int b = 5 * i;
+          Point3 center(pt.x, pt.y, pt.z);
+          mesh.setVert(b, center + Point3(0.f, 0.f, radius));
+          for (int j = 0; j < 4; j++) {
+            float a = pt.yaw + 1.57079633f * j;
+            auto scale = (j == 0 ? 1.5f : .65f) * radius;
+            mesh.setVert(b + j + 1, center + Point3(std::cos(a) * scale,
+                                                    std::sin(a) * scale, 0.f));
+            auto &f = mesh.faces[4 * i + j];
+            f.setVerts(b, b + j + 1, b + 1 + (j + 1) % 4);
+            f.setEdgeVisFlags(1, 1, 1);
+            f.setSmGroup(0);
+            f.setMatID(mixed ? (pt.model < 8 ? pt.model / 4 : pt.model - 6)
+                             : pt.model + 2);
+          }
+        }
+        mesh.InvalidateGeomCache();
+        mesh.InvalidateTopologyCache();
+        return;
+      }
       if (!data.items.empty()) {
         int nv = 0, nf = 0, accepted = 0;
         for (; accepted < n; ++accepted) {

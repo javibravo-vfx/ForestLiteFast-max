@@ -1,6 +1,35 @@
 #include <windows.h>
 STRINGTABLE
 BEGIN
+120 "Patterns"
+121 "Areas & terrain"
+122 "Species patches"
+123 "Paint & guides"
+125 "Random"
+126 "Grid"
+127 "Rows"
+128 "Staggered"
+150 "patternId"
+151 "cellX"
+152 "cellY"
+153 "gridAngle"
+154 "gridJitter"
+155 "inNode"
+156 "outNode"
+157 "slopeMin"
+158 "slopeMax"
+159 "heightFilter"
+160 "zMinM"
+161 "zMaxM"
+162 "patchOne"
+163 "patchTwo"
+164 "patchA"
+165 "patchB"
+166 "guidePreview"
+167 "guideRadius"
+168 "paintOnly"
+169 "brushM"
+170 "paintText"
  7 "Placement"
  75 "Mode"
  76 "Guide"
@@ -223,4 +252,86 @@ BEGIN
  LTEXT "Angle",-1,3,194,49,11
  CONTROL "",521,"CustEdit",WS_TABSTOP,54,192,39,12
  CONTROL "",522,"SpinnerControl",0,93,192,12,12
+END
+
+108 DIALOGEX 0,0,108,122
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
+FONT 8,"MS Shell Dlg"
+BEGIN
+ COMBOBOX 711,3,4,102,128,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ COMBOBOX 712,3,22,102,92,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+ LTEXT "Step X (m)",-1,3,44,49,11
+ CONTROL "",802,"CustEdit",WS_TABSTOP,54,42,39,12
+ CONTROL "",803,"SpinnerControl",0,93,42,12,12
+ LTEXT "Step Y (m)",-1,3,60,49,11
+ CONTROL "",804,"CustEdit",WS_TABSTOP,54,58,39,12
+ CONTROL "",805,"SpinnerControl",0,93,58,12,12
+ LTEXT "Angle",-1,3,76,49,11
+ CONTROL "",806,"CustEdit",WS_TABSTOP,54,74,39,12
+ CONTROL "",807,"SpinnerControl",0,93,74,12,12
+ LTEXT "Jitter %",-1,3,92,49,11
+ CONTROL "",808,"CustEdit",WS_TABSTOP,54,90,39,12
+ CONTROL "",809,"SpinnerControl",0,93,90,12,12
+ LTEXT "Surface / Image only",-1,3,108,102,12
+END
+
+109 DIALOGEX 0,0,108,124
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
+FONT 8,"MS Shell Dlg"
+BEGIN
+ LTEXT "Include",-1,3,6,34,11
+ CONTROL "Pick",717,"CustButton",WS_TABSTOP,39,4,50,14
+ PUSHBUTTON "X",715,90,4,15,14
+ LTEXT "Exclude",-1,3,23,34,11
+ CONTROL "Pick",718,"CustButton",WS_TABSTOP,39,21,50,14
+ PUSHBUTTON "X",716,90,21,15,14
+ LTEXT "Slope min",-1,3,44,49,11
+ CONTROL "",814,"CustEdit",WS_TABSTOP,54,42,39,12
+ CONTROL "",815,"SpinnerControl",0,93,42,12,12
+ LTEXT "Slope max",-1,3,60,49,11
+ CONTROL "",816,"CustEdit",WS_TABSTOP,54,58,39,12
+ CONTROL "",817,"SpinnerControl",0,93,58,12,12
+ AUTOCHECKBOX "Filter world Z",818,3,75,102,12,WS_TABSTOP
+ LTEXT "Z min (m)",-1,3,92,49,11
+ CONTROL "",820,"CustEdit",WS_TABSTOP,54,90,39,12
+ CONTROL "",821,"SpinnerControl",0,93,90,12,12
+ LTEXT "Z max (m)",-1,3,108,49,11
+ CONTROL "",822,"CustEdit",WS_TABSTOP,54,106,39,12
+ CONTROL "",823,"SpinnerControl",0,93,106,12,12
+END
+
+110 DIALOGEX 0,0,108,84
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
+FONT 8,"MS Shell Dlg"
+BEGIN
+ LTEXT "Plant 1",-1,3,6,49,11
+ CONTROL "",824,"CustEdit",WS_TABSTOP,54,4,39,12
+ CONTROL "",825,"SpinnerControl",0,93,4,12,12
+ LTEXT "Plant 2",-1,3,22,49,11
+ CONTROL "",826,"CustEdit",WS_TABSTOP,54,20,39,12
+ CONTROL "",827,"SpinnerControl",0,93,20,12,12
+ LTEXT "Model A",-1,3,38,49,11
+ CONTROL "",828,"CustEdit",WS_TABSTOP,54,36,39,12
+ CONTROL "",829,"SpinnerControl",0,93,36,12,12
+ LTEXT "Model B",-1,3,54,49,11
+ CONTROL "",830,"CustEdit",WS_TABSTOP,54,52,39,12
+ CONTROL "",831,"SpinnerControl",0,93,52,12,12
+ LTEXT "Size in m. 0 = off",-1,3,70,102,12
+END
+
+111 DIALOGEX 0,0,108,112
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
+FONT 8,"MS Shell Dlg"
+BEGIN
+ AUTOCHECKBOX "Markers only",832,3,4,102,12,WS_TABSTOP
+ LTEXT "Size (m)",-1,3,22,49,11
+ CONTROL "",834,"CustEdit",WS_TABSTOP,54,20,39,12
+ CONTROL "",835,"SpinnerControl",0,93,20,12,12
+ AUTOCHECKBOX "Only painted areas",836,3,40,102,12,WS_TABSTOP
+ LTEXT "Radius (m)",-1,3,58,49,11
+ CONTROL "",838,"CustEdit",WS_TABSTOP,54,56,39,12
+ CONTROL "",839,"SpinnerControl",0,93,56,12,12
+ PUSHBUTTON "Paint",713,3,74,50,15
+ PUSHBUTTON "Clear",714,55,74,50,15
+ LTEXT "Ctrl = erase, RMB = end",-1,3,92,102,18
 END
