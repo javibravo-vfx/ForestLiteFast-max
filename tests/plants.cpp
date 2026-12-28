@@ -9,10 +9,10 @@ int main() {
   for (int type = 1; type <= 11; type++)
     for (unsigned seed = 0; seed < 16; seed++) {
       size_t count = 0;
-      for (bool far : {false, true}) {
-        auto m = type <= 8 ? grass(type, seed, far, 0, 0, 1, -1)
-                           : tree(type, seed, far, 0);
-        verify(!m.faces.empty() && (!far || m.faces.size() < count));
+      for (bool reduced : {false, true}) {
+        auto m = type <= 8 ? grass(type, seed, reduced, 0, 0, 1, -1)
+                           : tree(type, seed, reduced, 0);
+        verify(!m.faces.empty() && (!reduced || m.faces.size() < count));
         count = m.faces.size();
         double z = 0;
         for (auto v : m.vertices) {

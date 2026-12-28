@@ -56,13 +56,13 @@ inline void stem(Plant &m, Vec a, Vec b, double r, double tip, int sides,
     m.strip(k, l, k + 1, l + 1, id);
   }
 }
-inline Plant grass(int type, uint32_t seed, bool far, double height,
+inline Plant grass(int type, uint32_t seed, bool reduced, double height,
                    double width, double curve, double dryness) {
   auto spec = library[type];
   Plant m;
   double h = height > 0 ? height : spec.height,
          w = width > 0 ? width : spec.width;
-  int count = far ? 10 : 32, segments = far ? 1 : 3;
+  int count = reduced ? 10 : 32, segments = reduced ? 1 : 3;
   for (int i = 0; i < count; i++) {
     auto u = [&](int j) {
       return random01((uint64_t(seed) << 32) + i * 16 + j);
@@ -82,7 +82,7 @@ inline Plant grass(int type, uint32_t seed, bool far, double height,
         m.face(start - 2, start - 1, m.add(p), id);
         break;
       }
-      auto offset = side * (w * (far ? 1.35 : .5) * (1 - .7 * t));
+      auto offset = side * (w * (reduced ? 1.35 : .5) * (1 - .7 * t));
       m.add(p - offset);
       m.add(p + offset);
       if (j)
@@ -92,13 +92,13 @@ inline Plant grass(int type, uint32_t seed, bool far, double height,
   }
   return m;
 }
-inline Plant tree(int type, uint32_t seed, bool far, double height) {
+inline Plant tree(int type, uint32_t seed, bool reduced, double height) {
   Plant m;
   bool pine = type == 9, birch = type == 11;
   double H = height > 0 ? height : library[type].height;
   double R = library[type].width * .5 * H / library[type].height;
   int bark = birch ? 5 : 3;
-  stem(m, {0, 0, 0}, {0, 0, H * .96}, R, R * .05, far ? 5 : 10, bark);
+  stem(m, {0, 0, 0}, {0, 0, H * .96}, R, R * .05, reduced ? 5 : 10, bark);
   int branches = pine ? 48 : 24;
   for (int i = 0; i < branches; i++) {
     auto u = [&](int j) {
@@ -112,7 +112,7 @@ inline Plant tree(int type, uint32_t seed, bool far, double height) {
     Vec root{0, 0, H * z},
         end = root + radial(a) * (H * span) +
               Vec{0, 0, H * (pine ? .025 : (1 - z) * (.36 + .52 * u(2)))};
-    stem(m, root, end, R * .31 * (1 - .65 * f), R * .025, far ? 3 : 5, bark);
+    stem(m, root, end, R * .31 * (1 - .65 * f), R * .025, reduced ? 3 : 5, bark);
     for (int j = 0; j < 6; j++) {
       double t = .24 + .12 * j;
       auto origin = root + (end - root) * t;
@@ -120,9 +120,9 @@ inline Plant tree(int type, uint32_t seed, bool far, double height) {
           origin +
           radial(a + (j % 2 ? 1 : -1) * (.6 + u(8 + j))) * (H * span * .33) +
           Vec{0, 0, H * (pine ? .027 : .045) * (1 - f * .6)};
-      if (!far)
+      if (!reduced)
         stem(m, origin, tip, R * .06, R * .01, 3, bark);
-      for (int k = 0; k < (far ? 3 : 14); k++) {
+      for (int k = 0; k < (reduced ? 3 : 14); k++) {
         int ix = 64 + j * 128 + k * 6;
         auto p = origin + (tip - origin) * u(ix);
         double ang = tau * u(ix + 1);
@@ -130,7 +130,7 @@ inline Plant tree(int type, uint32_t seed, bool far, double height) {
                    (pine    ? .029
                     : birch ? .035
                             : .058) *
-                   (.45 + .55 * u(ix + 2)) * (far ? 1.75 : 1);
+                   (.45 + .55 * u(ix + 2)) * (reduced ? 1.75 : 1);
         auto d = radial(ang) * l + Vec{0, 0, l * (u(ix + 3) - .45)};
         auto w = radial(ang + tau / 4) * (l * (pine ? .22 : .38));
         int b = m.add(p);
