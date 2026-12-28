@@ -65,4 +65,43 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-
+  publish:
+    if: github.ref == 'refs/heads/feature/plants' || github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: forest-studio-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ForestLiteFast-Max2027
+          path: dist
+      - name: Validate and publish new Studio Installer versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^project\(ForestLiteFast VERSION ([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' CMakeLists.txt)
+          python3 tools/package_studio_installer.py --version "$version" --inputs dist --output dist
+          tag="v$version"
+          file="ForestLiteFast-$tag.zip"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > tags.txt
+          latest=$(awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/' tags.txt | sort -V | tail -1)
+          if [[ -n "$latest" && $(printf '%s\n' "$latest" "$tag" | sort -V | tail -1) != "$tag" ]]; then
+            echo "Keeping newer release $latest"
+            exit 0
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Existing version preserved: $tag"
+          else
+            gh release create "$tag" "dist/$file" dist/ForestLiteFast.dlo --target "$GITHUB_SHA" --latest --title "Forest Lite Fast $version · Max 2027" --notes "Experimental build for 3ds Max 2027. Use Studio Installer for managed updates. Close Max and move any manually installed ForestLiteFast.dlo out of plugin paths before enabling the managed copy. The standalone .dlo is an alternative for manual installs."
+          fi
+          gh release download "$tag" --pattern "$file" --dir verified
+          unzip -t "verified/$file"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name, .assets[].name' | tee latest.txt
+          grep -Fx "$tag" latest.txt
+          grep -Fx "$file" latest.txt
