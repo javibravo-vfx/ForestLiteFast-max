@@ -96,7 +96,8 @@ enum Params {
   guideRadius,
   paintOnly,
   brushM,
-  paintText
+  paintText,
+  gridFacing
 };
 using PlotPtr = std::shared_ptr<const flf::Plot>;
 PlotPtr currentPlot(IParamMap2 *map);
@@ -266,6 +267,8 @@ public:
     if (i) {
       const auto r = flf::recipes[i - 1];
       b->SetValue(patternId, t, r.pattern);
+      if (r.pattern)
+        b->SetValue(gridFacing, t, TRUE);
       b->SetValue(biomeMode, t, 0);
       b->SetValue(cellX, t, r.stepX);
       b->SetValue(cellY, t, r.stepY);
@@ -600,7 +603,9 @@ ParamBlockDesc2 pb(
     TYPE_SINGLECHECKBOX, 836, p_end, brushM, L"brushM", TYPE_FLOAT, 0, 169,
     p_default, 0.75f, p_range, 0.01f, 1000.0f, p_ui, 10, TYPE_SPINNER,
     EDITTYPE_FLOAT, 838, 839, 0.05f, p_end, paintText, L"flfStrokes",
-    TYPE_STRING, 0, 170, p_default, _T(""), p_end, p_end);
+    TYPE_STRING, 0, 170, p_default, _T(""), p_end, gridFacing, L"alignGrid",
+    TYPE_BOOL, 0, 171, p_default, FALSE, p_ui, 7, TYPE_SINGLECHECKBOX, 927,
+    p_end, p_end);
 class Place : public CreateMouseCallBack {
 public:
   int proc(ViewExp *, int msg, int point, int, IPoint2, Matrix3 &tm) override {
@@ -666,10 +671,10 @@ class Forest final : public SimpleObject2 {
 public:
   std::atomic<HWND> liveWindow{nullptr};
   std::atomic<PlotPtr> latestPlot{};
-  void publishPlot(flf::Plot plot, bool mixed) {
+  void publishPlot(flf::Plot plot, bool mixed, const flf::GridFrame &frame) {
     if (!liveWindow.load())
       return;
-    plot.sample(data, mixed);
+    plot.sample(data, mixed, &frame);
     latestPlot.store(std::make_shared<const flf::Plot>(std::move(plot)));
     if (auto w = liveWindow.load())
       InvalidateRect(w, nullptr, FALSE);
@@ -800,6 +805,7 @@ public:
       int second = pblock2->GetInt(secondType, t);
       bool mixed = type || second;
       flf::Plot plot;
+      flf::GridFrame frame;
       int mode = pblock2->GetInt(modeId, t);
       if (mode >= 2 || snapshot(node, t, surface)) {
         cfg.weights.assign(mixed ? 10 : 2, 0.);
@@ -901,7 +907,8 @@ public:
                   : tris;
           flf::Result grid;
           if (rules.pattern)
-            grid = flf::lattice(tris, cfg, rules);
+            grid = flf::lattice(tris, cfg, rules, &frame,
+                                pblock2->GetInt(gridFacing, t) != 0);
           data = flf::populate(
               candidates, cfg,
               (mixed || rules.pattern) ? 0 : pblock2->GetInt(biomeMode, t),
@@ -938,19 +945,47 @@ public:
               p.model += 2;
         }
       }
-      publishPlot(std::move(plot), mixed);
+      publishPlot(std::move(plot), mixed, frame);
       int n =
           std::clamp(int(data.items.size() * pblock2->GetInt(preview, t) / 100),
                      1, std::max(1, pblock2->GetInt(viewLimit, t)) * 1000);
       int budget = std::max(10, pblock2->GetInt(viewBudget, t)) * 1000;
-      if (pblock2->GetInt(guidePreview, t) && !data.items.empty()) {
+      bool markers = pblock2->GetInt(guidePreview, t) != 0;
+      std::vector<size_t> subset;
+      if (frame.active() && !data.items.empty()) {
+        if (markers)
+          n = std::min(n, budget / 4);
+        else {
+          // Reserve enough capacity for every instance in the chosen grid.
+          int maxFaces = 1, maxVerts = 1;
+          for (const auto &pt : data.items) {
+            auto &model = models[pt.model];
+            maxFaces = std::max(maxFaces, model.getNumFaces());
+            maxVerts = std::max(maxVerts, model.getNumVerts());
+          }
+          int fit = std::min(budget / maxFaces, 2 * budget / maxVerts);
+          if (fit < 1) {
+            markers = true;
+            n = std::min(n, budget / 4);
+          } else
+            n = std::min(n, fit);
+        }
+        if (size_t(n) < data.items.size()) {
+          subset = frame.previewIndices(data.items, n);
+          n = int(subset.size());
+        }
+      }
+      auto visible = [&](size_t i) -> const flf::Instance & {
+        return data.items[subset.empty() ? i : subset[i]];
+      };
+      if (markers && !data.items.empty()) {
         n = std::min(n, budget / 4);
         mesh.setNumVerts(n * 5);
         mesh.setNumFaces(n * 4);
         float radius =
             float(pblock2->GetFloat(guideRadius, t) / cfg.metersPerUnit);
         for (int i = 0; i < n; i++) {
-          auto &pt = data.items[i];
+          auto &pt = visible(i);
           int b = 5 * i;
           Point3 center(pt.x, pt.y, pt.z);
           mesh.setVert(b, center + Point3(0.f, 0.f, radius));
@@ -974,7 +1009,7 @@ public:
       if (!data.items.empty()) {
         int nv = 0, nf = 0, accepted = 0;
         for (; accepted < n; ++accepted) {
-          auto &src = models[data.items[accepted].model];
+          auto &src = models[visible(accepted).model];
           if (src.getNumFaces() > budget - nf ||
               src.getNumVerts() > 2 * budget - nv)
             break;
@@ -987,7 +1022,7 @@ public:
           mesh.setNumFaces(nf);
           int vi = 0, fi = 0;
           for (int i = 0; i < n; i++) {
-            auto p = data.items[i];
+            auto p = visible(i);
             auto &src = models[p.model];
             auto tm = transform(p);
             for (int j = 0; j < src.getNumVerts(); j++)
@@ -1010,8 +1045,8 @@ public:
       float radius =
           float((data.items.empty() ? .25 : .05) / cfg.metersPerUnit);
       for (int i = 0; i < n; i++) {
-        auto p = data.items.empty() ? flf::Instance{0, 0, 0, 0, 1, 0}
-                                    : data.items[i];
+        auto p =
+            data.items.empty() ? flf::Instance{0, 0, 0, 0, 1, 0} : visible(i);
         auto m = transform(p);
         mesh.setVert(i * 3, Point3(-radius, 0.f, 0.f) * m);
         mesh.setVert(i * 3 + 1, Point3(radius, 0.f, 0.f) * m);

@@ -105,10 +105,71 @@ inline void filterLayout(Result &out, const Config &cfg, const Layout &l) {
   }
   out.items.resize(n);
 }
+// Project final instances back into the original cell coordinates. Keep the
+// shuffled render order intact so seed, image masks and gap tests stay stable.
+struct GridFrame {
+  double x0 = 0, y0 = 0, dx = 1, dy = 1, cs = 1, sn = 0, unit = 1;
+  size_t cols = 0, rows = 0;
+  bool active() const { return cols && rows; }
+  std::vector<size_t> previewIndices(const std::vector<Instance> &items,
+                                     size_t limit) const {
+    std::vector<size_t> indices;
+    if (!active() || !limit || items.empty())
+      return indices;
+    indices.reserve(std::min(items.size(), limit));
+    if (limit >= items.size()) {
+      for (size_t i = 0; i < items.size(); ++i)
+        indices.push_back(i);
+      return indices;
+    }
+    // Prefer a regular rectangular sub-grid. Choose the fullest set of
+    // evenly spaced columns and rows that fits the preview budget.
+    size_t bestX = 1, bestY = 1;
+    double best = -1;
+    for (size_t sx = 1; sx <= cols;) {
+      auto nx = 1 + (cols - 1) / sx;
+      if (nx <= limit) {
+        auto sy = 1 + (rows - 1) / (limit / nx);
+        auto ny = 1 + (rows - 1) / sy;
+        double ratio = double(std::min(sx, sy)) / std::max(sx, sy);
+        double score = double(nx * ny) * (.75 + .25 * ratio);
+        if (score >= best) {
+          best = score;
+          bestX = sx;
+          bestY = sy;
+        }
+      }
+      if (nx == 1)
+        break;
+      sx = (cols - 1) / (nx - 1) + 1;
+    }
+    auto axis = [](double pos, size_t count) {
+      return size_t(std::clamp(std::floor(pos), 0., double(count - 1)));
+    };
+    auto keep = [](size_t i, size_t n, size_t step) {
+      size_t offset = ((n - 1) % step) / 2;
+      return i % step == offset;
+    };
+    for (size_t i = 0; i < items.size() && indices.size() < limit; i++) {
+      auto &p = items[i];
+      size_t x = axis(((cs * p.x + sn * p.y) * unit - x0) / dx, cols);
+      size_t y = axis(((-sn * p.x + cs * p.y) * unit - y0) / dy, rows);
+      if (keep(x, cols, bestX) && keep(y, rows, bestY))
+        indices.push_back(i);
+    }
+    if (indices.empty())
+      indices.push_back(0);
+    return indices;
+  }
+};
+
 // Rasterize candidate lattice points against each triangle in rotated XY.
 // Keep only the highest hit on folded terrain. No per-point raycasts into Max.
 inline Result lattice(const std::vector<Triangle> &tris, const Config &cfg,
-                      const Layout &l) {
+                      const Layout &l, GridFrame *frame = nullptr,
+                      bool align = false) {
+  if (frame)
+    *frame = {};
   if (tris.empty() || !(l.dx >= .001 && l.dy >= .001 && cfg.metersPerUnit > 0))
     return {};
   double cs = std::cos(l.angle), sn = std::sin(l.angle);
@@ -133,6 +194,8 @@ inline Result lattice(const std::vector<Triangle> &tris, const Config &cfg,
     return r;
   }
   size_t cols = size_t(nx), rows = size_t(ny);
+  if (frame)
+    *frame = {lo.x, lo.y, l.dx, l.dy, cs, sn, cfg.metersPerUnit, cols, rows};
   std::vector<double> tops(cols * rows, -INFINITY);
   std::vector<bool> ok(cols * rows);
   size_t work = 0;
@@ -198,6 +261,6 @@ inline Result lattice(const std::vector<Triangle> &tris, const Config &cfg,
   // A limited preview should cover the field instead of stopping on a row.
   for (size_t i = points.size(); i > 1; --i)
     std::swap(points[i - 1], points[size_t(random01(i) * i)]);
-  return fromPlacements(points, cfg, false, 0);
+  return fromPlacements(points, cfg, align, 0);
 }
 } // namespace flf

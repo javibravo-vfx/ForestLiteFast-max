@@ -1,6 +1,7 @@
 #include <windows.h>
 STRINGTABLE
 BEGIN
+ 171 "Align to grid"
 120 "Patterns"
 121 "Areas & terrain"
 122 "Species patches"
@@ -254,7 +255,7 @@ BEGIN
  CONTROL "",522,"SpinnerControl",0,93,192,12,12
 END
 
-108 DIALOGEX 0,0,108,319
+108 DIALOGEX 0,0,108,335
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE
 FONT 8,"MS Shell Dlg"
 BEGIN
@@ -279,7 +280,8 @@ BEGIN
  LTEXT "Jitter %",-1,3,288,49,11
  CONTROL "",808,"CustEdit",WS_TABSTOP,54,286,39,12
  CONTROL "",809,"SpinnerControl",0,93,286,12,12
- LTEXT "Surface / Image only",-1,3,304,102,12
+ AUTOCHECKBOX "Align to grid",927,3,304,102,12,WS_TABSTOP
+ LTEXT "Surface / Image only",-1,3,320,102,12
 END
 
 109 DIALOGEX 0,0,108,124

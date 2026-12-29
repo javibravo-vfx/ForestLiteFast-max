@@ -6,7 +6,7 @@ struct Recipe {
   float stepX, stepY, jitter, clusters, patch, gap;
 };
 inline constexpr Recipe recipes[] = {
-    {1, 1, 1, 0, 0, 5, 0},     {2, 3, 5, 15, 0, 5, 0},  {3, 1, 1, 0, 0, 5, 0},
+    {1, 1, 1, 0, 0, 5, 0},     {2, 3, 5, 0, 0, 5, 0},   {3, 1, 1, 0, 0, 5, 0},
     {0, 1, 1, 0, 78, 1.6f, 0}, {0, 1, 1, 0, 60, 14, 2}, {0, 1, 1, 0, 0, 5, 0}};
 struct Plot {
   double left = 0, bottom = 0, width = 0, height = 0;
@@ -30,12 +30,22 @@ struct Plot {
     width = right - left;
     height = top - bottom;
   }
-  void sample(const Result &result, bool plants) {
+  void sample(const Result &result, bool plants,
+              const GridFrame *frame = nullptr) {
     mixed = plants;
     count = result.items.size();
     size_t n = std::min<size_t>(count, 3000);
     dots.reserve(n);
     bool fit = !bounded;
+    if (frame && frame->active() && n < count) {
+      for (auto id : frame->previewIndices(result.items, n)) {
+        auto p = result.items[id];
+        if (fit)
+          include(p.x, p.y);
+        dots.push_back(p);
+      }
+      return;
+    }
     for (size_t i = 0; i < n; i++) {
       auto p = result.items[i * count / n];
       if (fit)

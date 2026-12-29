@@ -1,8 +1,14 @@
 <p align="center"><img src="assets/ForestLiteFast.png" width="104" alt="Forest Lite Fast"></p>
 
-# Forest Lite Fast 0.6.1 experimental · 3ds Max 2027
+# Forest Lite Fast 0.6.2 experimental · 3ds Max 2027
 
 Cerrá Max y actualizá Forest Lite Fast desde Studio Installer. Evitá cargar una segunda copia manual del DLO.
+
+## Grillas · 0.6.2
+
+Con Surface o Image, Grid, Rows y Staggered reducen el preview por filas y columnas regulares en lugar de quitar puntos al azar. El porcentaje y los presupuestos de caras e instancias son topes. Para mantener filas enteras puede mostrarse una cantidad menor. La miniatura XY también usa esta reducción. No cambia el conjunto de posiciones que recibe el render.
+
+Elegir la miniatura Grid, Rows o Staggered activa Align to grid y deja Jitter en cero. El eje X de los modelos sigue Angle. Desactivá Align to grid para recuperar giros aleatorios. Las escenas guardadas mantienen su orientación anterior hasta que actives la casilla o vuelvas a elegir una receta. Las máscaras, splines, filtros, pintura y manchas por especie se respetan y pueden dejar huecos. Para comprobar la grilla sin filtros usá un plano nuevo con Surface, Grid y Preview al 100 %.
 
 ## Galería dentro de Patterns · 0.6.1
 
