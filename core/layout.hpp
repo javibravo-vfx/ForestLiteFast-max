@@ -1,5 +1,6 @@
 #pragma once
 #include "distribution.hpp"
+#include "geometry.hpp"
 #include "biomes.hpp"
 #include <array>
 #include <unordered_map>
@@ -16,7 +17,7 @@ struct Layout {
          minSlope = 0, maxSlope = 90;
   bool elevation = false, mixed = false, insideOnly = false;
   std::vector<Loop> include, exclude;
-  std::array<double, 4> patches{};
+  std::array<double, rowLimit> patches{};
   std::vector<Brush> strokes;
 };
 inline bool contains(const std::vector<Loop> &loops, double x, double y) {
@@ -93,7 +94,7 @@ inline void filterLayout(Result &out, const Config &cfg, const Layout &l) {
     if (!keep)
       continue;
     unsigned slot =
-        l.mixed ? (p.model < 8 ? p.model / 4 : p.model - 6) : p.model + 2;
+        sourceSlot(p.model,l.mixed);
     auto size = l.patches.at(slot);
     if (size > 0) {
       double v = patchNoise(x / size, y / size, cfg.seed + slot * 17939);

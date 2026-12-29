@@ -1,13 +1,18 @@
 #pragma once
 #include "layout.hpp"
+#include "maps.hpp"
 namespace flf {
 struct Recipe {
   int pattern;
   float stepX, stepY, jitter, clusters, patch, gap;
+  int field=0;
 };
 inline constexpr Recipe recipes[] = {
     {1, 1, 1, 0, 0, 5, 0},     {2, 3, 5, 0, 0, 5, 0},   {3, 1, 1, 0, 0, 5, 0},
-    {0, 1, 1, 0, 78, 1.6f, 0}, {0, 1, 1, 0, 60, 14, 2}, {0, 1, 1, 0, 0, 5, 0}};
+    {0, 1, 1, 0, 78, 1.6f, 0}, {0, 1, 1, 0, 60, 14, 2}, {0, 1, 1, 0, 0, 5, 0},
+    {3, 1, .8660254f, 0, 0, 5, 0},
+    {0,1,1,0,0,3,0,1}, {0,1,1,0,0,3,0,2}, {0,1,1,0,0,3,0,3},
+    {0,1,1,0,0,3,0,4}, {0,1,1,0,0,3,0,5}};
 struct Plot {
   double left = 0, bottom = 0, width = 0, height = 0;
   size_t count = 0;
@@ -60,7 +65,7 @@ struct Plot {
       int x = int(std::round(.5 * w + (p.x - left - width * .5) * scale));
       int y = int(std::round(.5 * h - (p.y - bottom - height * .5) * scale));
       unsigned slot =
-          mixed ? (p.model < 8 ? p.model / 4 : p.model - 6) : p.model + 2;
+          sourceSlot(p.model,mixed);
       draw(x, y, slot);
     }
   }
@@ -78,10 +83,11 @@ inline Plot thumbnail(int index) {
   l.jitter = r.jitter * .01;
   Config c;
   c.seed = 64;
-  c.density = index == 3 ? 2.4 : index == 4 ? .45 : .85;
+  c.density = r.field ? 5 : index == 3 ? 2.4 : index == 4 ? .45 : .85;
   Result result =
       r.pattern ? lattice(field, c, l)
                 : populate(field, c, 0, 0, 0, r.gap, r.patch, r.clusters * .01);
+  Field{r.field,r.patch}.apply(result,c);
   Plot plot;
   plot.include(0, 0);
   plot.include(w, h);

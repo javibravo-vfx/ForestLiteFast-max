@@ -23,7 +23,7 @@ inline RenderPlan planMesh(const std::vector<Instance> &items,
   // Reserve enough for all stems first. Candidate order is seeded, not spatial.
   for (const auto &item : items) {
     auto m = item.model;
-    if (plants && m < 8 && m % 4 < 2 && m + 2 < N && sizes[m + 2].faces &&
+    if (plants && ((m < 8 && m % 4 < 2) || (m >= 10 && (m-10)%4 < 2)) && m + 2 < N && sizes[m + 2].faces &&
         sizes[m + 2].cost() < sizes[m].cost())
       m += 2;
     auto cost = sizes[m].cost();
@@ -47,3 +47,4 @@ inline RenderPlan planMesh(const std::vector<Instance> &items,
   return plan;
 }
 } // namespace flf
+

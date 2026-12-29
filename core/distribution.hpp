@@ -74,7 +74,7 @@ struct Mask {
 };
 inline void maskXY(Result &data, const std::vector<Triangle> &tris,
                    const Mask &mask, uint32_t seed, bool invert,
-                   double threshold, double tiles, double angle) {
+                   double threshold, double tiles, double angle, double ox=0, double oy=0) {
   if (mask.pixels.empty() || tris.empty()) {
     data.items.clear();
     return;
@@ -97,7 +97,7 @@ inline void maskXY(Result &data, const std::vector<Triangle> &tris,
   size_t n = 0;
   for (size_t i = 0; i < data.items.size(); i++) {
     auto p = data.items[i];
-    double u = (p.x - lo.x) / dx - .5, v = (p.y - lo.y) / dy - .5;
+    double u = (p.x - lo.x) / dx - .5 - ox, v = (p.y - lo.y) / dy - .5 - oy;
     auto gray = mask.sample(wrap(((u * cs + v * sn) + .5) * tiles),
                             wrap(((v * cs - u * sn) + .5) * tiles));
     if (invert)

@@ -1,4 +1,5 @@
 #include <max.h>
+#include <custcont.h>
 #include <IParticleObjectExt.h>
 #include <polyshp.h>
 #include <commdlg.h>
@@ -97,14 +98,30 @@ enum Params {
   paintOnly,
   brushM,
   paintText,
-  gridFacing
+  gridFacing, useList, pendingNode, rowKind, rowWeight, rowMin, rowMax,
+  rowHeight, rowPatch, rowNode, fieldKind, fieldSize, fieldAngle, shiftX, shiftY, maskU, maskV
 };
+#include "geometry.inl"
 using PlotPtr = std::shared_ptr<const flf::Plot>;
 PlotPtr currentPlot(IParamMap2 *map);
 void attachPlot(IParamMap2 *map, HWND window);
 constexpr int firstTile = 920, liveTile = 926;
 static const wchar_t *tileNames[] = {L"Grid",   L"Rows",  L"Staggered",
-                                     L"Meadow", L"Grove", L"Random"};
+                                     L"Meadow", L"Grove", L"Random",L"Hex",L"Noise",L"Perlin",L"Voronoi",L"Islands",L"Clumps"};
+int page(HWND h){return GetPropW(h,L"FLFpage") ? 6 : 0;}
+void layoutControls(HWND h,IParamBlock2 *b,TimeValue t){
+  if(!h || !GetDlgItem(h,941) || !b) return;
+  bool grid=b->GetInt(patternId,t)!=0;
+  bool field=!grid && b->GetInt(fieldKind,t)!=0;
+  auto show=[&](int id,bool on){ShowWindow(GetDlgItem(h,id),on?SW_SHOWNA:SW_HIDE);};
+  for(int i=0;i<8;i++){
+    show(802+i,grid);
+    show(942+i,field);
+    show(970+i,i<4?grid:field);
+  }
+  show(927,grid);
+  show(941,!grid);
+}
 void redrawTiles(HWND h) {
   for (int i = firstTile; i <= liveTile; i++)
     if (HWND control = GetDlgItem(h, i))
@@ -118,7 +135,7 @@ bool selectedRecipe(IParamMap2 *map, TimeValue t, int index) {
   auto eq = [&](ParamID key, float value) {
     return std::abs(b->GetFloat(key, t) - value) < .0001f;
   };
-  return b->GetInt(patternId, t) == r.pattern &&
+  return b->GetInt(patternId, t) == r.pattern && b->GetInt(fieldKind,t)==r.field &&
          eq(clusterAmount, r.clusters) && eq(minGap, r.gap) &&
          (!r.clusters || eq(patchSize, r.patch)) &&
          (!r.pattern || (eq(cellX, r.stepX) && eq(cellY, r.stepY) &&
@@ -126,10 +143,10 @@ bool selectedRecipe(IParamMap2 *map, TimeValue t, int index) {
 }
 void paintDiagram(DRAWITEMSTRUCT &item, IParamMap2 *map, TimeValue t) {
   const bool live = item.CtlID == liveTile;
-  int idx = int(item.CtlID) - firstTile;
+  int idx = int(item.CtlID) - firstTile + page(GetParent(item.hwndItem));
   static const auto icons = []() {
-    std::array<flf::Plot, 6> plots;
-    for (int i = 0; i < 6; i++)
+    std::array<flf::Plot, 12> plots;
+    for (int i = 0; i < 12; i++)
       plots[i] = flf::thumbnail(i);
     return plots;
   }();
@@ -203,6 +220,14 @@ void paintDiagram(DRAWITEMSTRUCT &item, IParamMap2 *map, TimeValue t) {
 }
 class LayoutUI final : public ParamMap2UserDlgProc {
 public:
+  void Update(TimeValue t,Interval &,IParamMap2 *m) override {
+    if(!m) return;
+    auto h=m->GetHWnd();
+    if(h && GetDlgItem(h,liveTile)){
+      layoutControls(h,m->GetParamBlock(),t);
+      redrawTiles(h);
+    }
+  }
   void DeleteThis() override {}
   INT_PTR DlgProc(TimeValue t, IParamMap2 *map, HWND h, UINT msg, WPARAM wp,
                   LPARAM lp) override {
@@ -215,14 +240,15 @@ public:
       return TRUE;
     }
     if (msg == WM_DESTROY && GetDlgItem(h, liveTile))
-      attachPlot(map, nullptr);
+      {RemovePropW(h,L"FLFpage");attachPlot(map, nullptr);}
     if (msg == WM_INITDIALOG) {
       HWND box = GetDlgItem(h, 711);
       if (box) {
+        layoutControls(h,map->GetParamBlock(),t);
         attachPlot(map, GetDlgItem(h, liveTile));
         for (auto label :
              {L"Load pattern...", L"Even grid", L"Orchard rows", L"Staggered",
-              L"Meadow patches", L"Loose grove", L"Uniform random"})
+              L"Meadow patches", L"Loose grove", L"Uniform random",L"Hex",L"Noise",L"Perlin",L"Voronoi",L"Islands",L"Clumps"})
           SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         SendMessage(box, CB_SETCURSEL, 0, 0);
       }
@@ -231,6 +257,14 @@ public:
     if (msg != WM_COMMAND)
       return FALSE;
     int id = LOWORD(wp);
+    if(id==940 && HIWORD(wp)==BN_CLICKED){
+      if(page(h)) RemovePropW(h,L"FLFpage");
+      else SetPropW(h,L"FLFpage",reinterpret_cast<HANDLE>(1));
+      SetDlgItemTextW(h,940,page(h)?L"Back":L"More");
+      for(int k=0;k<6;k++) SetDlgItemTextW(h,firstTile+k,tileNames[page(h)+k]);
+      redrawTiles(h);
+      return TRUE;
+    }
     if (id == 713 && HIWORD(wp) == BN_CLICKED) {
       if (!startForestBrush())
         MessageBoxW(h, L"Could not start brush. Check MAXScript Listener.",
@@ -246,12 +280,12 @@ public:
         MessageBoxW(h, L"Clear all paint strokes?", title, MB_YESNO) != IDYES)
       return TRUE;
     auto *b = map->GetParamBlock();
-    int i = tile ? id - firstTile + 1 : 0;
+    int i = tile ? id - firstTile + page(h) + 1 : 0;
     if (id == 711) {
       HWND box = GetDlgItem(h, 711);
       i = int(SendMessage(box, CB_GETCURSEL, 0, 0));
       SendMessage(box, CB_SETCURSEL, 0, 0);
-      if (i < 1 || i > 6)
+      if (i < 1 || i > 12)
         return FALSE;
     }
     bool own = !theHold.Holding();
@@ -267,6 +301,12 @@ public:
     if (i) {
       const auto r = flf::recipes[i - 1];
       b->SetValue(patternId, t, r.pattern);
+      b->SetValue(fieldKind,t,r.field);
+      b->SetValue(fieldSize,t,r.patch);
+      b->SetValue(fieldAngle,t,0.f);
+      b->SetValue(shiftX,t,0.f);
+      b->SetValue(shiftY,t,0.f);
+      layoutControls(h,b,t);
       if (r.pattern)
         b->SetValue(gridFacing, t, TRUE);
       b->SetValue(biomeMode, t, 0);
@@ -284,10 +324,6 @@ public:
     map->Invalidate();
     GetCOREInterface()->RedrawViews(t);
     return TRUE;
-  }
-  void Update(TimeValue, Interval &, IParamMap2 *map) override {
-    if (map && map->GetHWnd() && GetDlgItem(map->GetHWnd(), liveTile))
-      redrawTiles(map->GetHWnd());
   }
 } layoutUI;
 std::vector<flf::Loop> shapeLoops(INode *n, TimeValue t, double unit) {
@@ -315,6 +351,20 @@ std::vector<flf::Loop> shapeLoops(INode *n, TimeValue t, double unit) {
 
 class ModeUI final : public ParamMap2UserDlgProc {
 public:
+  void Update(TimeValue t,Interval &,IParamMap2 *m) override {
+    if(!m || !m->GetHWnd() || !m->GetParamBlock()) return;
+    auto mode=m->GetParamBlock()->GetInt(modeId,t);
+    for(int id=501;id<=522;id++){
+      bool visible=id>=514 ? (mode==1 || id==515) :
+        (id==501 || id==508 || id==509 || id==510) ? mode>=2 : mode==2;
+      ShowWindow(GetDlgItem(m->GetHWnd(),id),visible?SW_SHOWNA:SW_HIDE);
+    }
+    for(int id=980;id<=983;id++) ShowWindow(GetDlgItem(m->GetHWnd(),id),mode==1?SW_SHOWNA:SW_HIDE);
+    for(int id=990;id<=999;id++){
+      bool visible=id>=995 ? mode==1 : (id==990 || id==994) ? mode>=2 : mode==2;
+      ShowWindow(GetDlgItem(m->GetHWnd(),id),visible?SW_SHOWNA:SW_HIDE);
+    }
+  }
   void DeleteThis() override {}
   INT_PTR DlgProc(TimeValue t, IParamMap2 *map, HWND h, UINT msg, WPARAM wp,
                   LPARAM) override {
@@ -459,6 +509,7 @@ public:
     bool reset = k == 3;
     auto h = flf::habitats[reset ? 0 : k];
     set(biomeMode, 0);
+    set(useList,0);
     set(plantType, first[k]);
     set(secondType, second[k]);
     set(includeModels, 0);
@@ -485,12 +536,20 @@ public:
 } presets;
 
 ParamBlockDesc2 pb(
-    0, L"settings", 1, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI | P_MULTIMAP, 0, 11,
-    0, 100, 1, 0, 0, &presets, 6, 107, 7, 0, 0, &modeUI, 7, 108, 120, 0, 0,
-    &layoutUI, 8, 109, 121, 0, APPENDROLL_CLOSED, &layoutUI, 9, 110, 122, 0,
-    APPENDROLL_CLOSED, &layoutUI, 10, 111, 123, 0, APPENDROLL_CLOSED, &layoutUI,
-    1, 101, 2, 0, 0, nullptr, 2, 102, 3, 0, 0, nullptr, 3, 103, 4, 0, 0,
-    nullptr, 4, 104, 5, 0, 0, nullptr, 5, 105, 6, 0, 0, nullptr, ground,
+    0, L"settings", 1, &desc, P_AUTO_CONSTRUCT | P_AUTO_UI | P_MULTIMAP, 0, 12,
+    0, 100, 1, 0, 0, &presets,
+    11,112,172,0,0,&geometryUI,
+    7,108,120,0,0,&layoutUI,
+    3,103,4,0,APPENDROLL_CLOSED,nullptr,
+    4,104,5,0,APPENDROLL_CLOSED,nullptr,
+    6,107,7,0,APPENDROLL_CLOSED,&modeUI,
+    8,109,121,0,APPENDROLL_CLOSED,&layoutUI,
+    10,111,123,0,APPENDROLL_CLOSED,&layoutUI,
+    5,105,6,0,APPENDROLL_CLOSED,nullptr,
+    1,101,2,0,APPENDROLL_CLOSED,nullptr,
+    2,102,3,0,APPENDROLL_CLOSED,nullptr,
+    9,110,122,0,APPENDROLL_CLOSED,&layoutUI,
+    ground,
     L"terrain", TYPE_INODE, 0, 20, p_ui, 0, TYPE_PICKNODEBUTTON, 101, p_end,
     plantType, L"plantPreset", TYPE_INT, 0, 21, p_default, 0, p_range, 0, 11,
     p_ui, 1, TYPE_INT_COMBOBOX, 140, 12, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69,
@@ -604,8 +663,24 @@ ParamBlockDesc2 pb(
     p_default, 0.75f, p_range, 0.01f, 1000.0f, p_ui, 10, TYPE_SPINNER,
     EDITTYPE_FLOAT, 838, 839, 0.05f, p_end, paintText, L"flfStrokes",
     TYPE_STRING, 0, 170, p_default, _T(""), p_end, gridFacing, L"alignGrid",
-    TYPE_BOOL, 0, 171, p_default, FALSE, p_ui, 7, TYPE_SINGLECHECKBOX, 927,
-    p_end, p_end);
+    TYPE_BOOL, 0, 171, p_default, FALSE, p_ui, 7, TYPE_SINGLECHECKBOX, 927,p_end,
+    useList,L"useList",TYPE_BOOL,0,173,p_default,FALSE,p_ui,11,TYPE_SINGLECHECKBOX,964,p_end,
+    pendingNode,L"pickModel",TYPE_INODE,0,174,p_ui,11,TYPE_PICKNODEBUTTON,953,p_end,
+    rowKind,L"rowKind",TYPE_INT_TAB,flf::rowLimit,0,175,p_range,-12,12,p_end,
+    rowWeight,L"rowWeight",TYPE_FLOAT_TAB,flf::rowLimit,0,176,p_end,
+    rowMin,L"rowMin",TYPE_FLOAT_TAB,flf::rowLimit,0,177,p_end,
+    rowMax,L"rowMax",TYPE_FLOAT_TAB,flf::rowLimit,0,178,p_end,
+    rowHeight,L"rowHeight",TYPE_FLOAT_TAB,flf::rowLimit,0,179,p_end,
+    rowPatch,L"rowPatch",TYPE_FLOAT_TAB,flf::rowLimit,0,180,p_end,
+    rowNode,L"rowNode",TYPE_INODE_TAB,flf::rowLimit,0,181,p_end,
+    fieldKind,L"fieldKind",TYPE_INT,0,182,p_default,0,p_range,0,5,p_ui,7,TYPE_INT_COMBOBOX,941,6,187,188,189,190,191,192,p_end,
+    fieldSize,L"fieldSize",TYPE_FLOAT,0,183,p_default,3.f,p_range,.001f,100000.f,p_ui,7,TYPE_SPINNER,EDITTYPE_FLOAT,942,943,.1f,p_end,
+    fieldAngle,L"fieldAngle",TYPE_FLOAT,0,184,p_default,0.f,p_range,-360.f,360.f,p_ui,7,TYPE_SPINNER,EDITTYPE_FLOAT,944,945,1.f,p_end,
+    shiftX,L"shiftX",TYPE_FLOAT,0,185,p_default,0.f,p_range,-100000.f,100000.f,p_ui,7,TYPE_SPINNER,EDITTYPE_FLOAT,946,947,.1f,p_end,
+    shiftY,L"shiftY",TYPE_FLOAT,0,186,p_default,0.f,p_range,-100000.f,100000.f,p_ui,7,TYPE_SPINNER,EDITTYPE_FLOAT,948,949,.1f,p_end,
+    maskU,L"maskU",TYPE_FLOAT,0,193,p_default,0.f,p_range,-10000.f,10000.f,p_ui,6,TYPE_SPINNER,EDITTYPE_FLOAT,980,981,1.f,p_end,
+    maskV,L"maskV",TYPE_FLOAT,0,194,p_default,0.f,p_range,-10000.f,10000.f,p_ui,6,TYPE_SPINNER,EDITTYPE_FLOAT,982,983,1.f,p_end,
+    p_end);
 class Place : public CreateMouseCallBack {
 public:
   int proc(ViewExp *, int msg, int point, int, IPoint2, Matrix3 &tm) override {
@@ -662,7 +737,7 @@ void buildPlant(Mesh &m, const flf::Plant &plant, double unit) {
   m.InvalidateTopologyCache();
 }
 class Forest final : public SimpleObject2 {
-  Mesh models[10], empty;
+  Mesh models[flf::meshLimit], empty;
   flf::Result data;
   std::wstring maskFile;
   flf::Mask maskData;
@@ -803,7 +878,9 @@ public:
         std::swap(cfg.lo, cfg.hi);
       int type = pblock2->GetInt(plantType, t);
       int second = pblock2->GetInt(secondType, t);
-      bool mixed = type || second;
+      bool list=pblock2->GetInt(useList,t)!=0;
+      std::array<flf::Row,flf::rowLimit> rows{};
+      bool mixed = list || type || second;
       flf::Plot plot;
       flf::GridFrame frame;
       int mode = pblock2->GetInt(modeId, t);
@@ -811,7 +888,36 @@ public:
         cfg.weights.assign(mixed ? 10 : 2, 0.);
         for (auto &model : models)
           model.FreeAll();
-        if (mixed) {
+        if(list){
+          generatedPlants=true;
+          cfg.weights.assign(flf::meshLimit,0.);
+          cfg.lo=1;
+          cfg.hi=2;
+          bool rateSet=pblock2->GetInt(absoluteRate,t)!=0;
+          for(int i=0;i<flf::rowLimit;i++){
+            auto &r=rows[i];
+            r=readRow(pblock2,t,i);
+            int k=r.kind,base=10+i*4;
+            if(k<=0 || k>12 || !(r.weight>0)) continue;
+            if(k==12){
+              if(!snapshot(pblock2->GetINode(rowNode,t,i),t,models[base])) continue;
+            } else {
+              if(!rateSet){
+                cfg.density*=flf::library[k].density;
+                rateSet=true;
+              }
+              for(int j=0;j<4;j++){
+                uint32_t key=cfg.seed+7919*(j%2)+i*12347;
+                auto plant=k<=8 ? flf::grass(k,key,j>=2,r.height,
+                    pblock2->GetFloat(bladeWidth,t)*.001,pblock2->GetFloat(curvature,t),
+                    pblock2->GetFloat(dryAmount,t)*.01)
+                    : flf::tree(k,key,j>=2,r.height);
+                buildPlant(models[base+j],plant,cfg.metersPerUnit);
+              }
+            }
+            r.assign(cfg,i);
+          }
+        } else if (mixed) {
           generatedPlants = true;
           int baseType = type ? type : second;
           if (!pblock2->GetInt(absoluteRate, t))
@@ -837,7 +943,7 @@ public:
             }
           }
         }
-        if (!mixed || pblock2->GetInt(includeModels, t)) {
+        if (!list && (!mixed || pblock2->GetInt(includeModels, t))) {
           for (int j = 0; j < 2; j++) {
             int index = (mixed ? 8 : 0) + j;
             if (snapshot(pblock2->GetINode(j ? srcB : srcA, t), t,
@@ -889,6 +995,8 @@ public:
           rules.high = getF(zMaxM);
           rules.patches = {getF(patchOne), getF(patchTwo), getF(patchA),
                            getF(patchB)};
+          if(list)
+            for(int i=0;i<flf::rowLimit;i++) rules.patches[i]=rows[i].patch;
           rules.include =
               shapeLoops(pblock2->GetINode(inNode, t), t, cfg.metersPerUnit);
           rules.exclude =
@@ -928,19 +1036,26 @@ public:
                         pblock2->GetInt(maskInvert, t) != 0,
                         pblock2->GetFloat(maskThreshold, t),
                         pblock2->GetFloat(maskTiles, t),
-                        pblock2->GetFloat(maskAngle, t) * .017453292519943295);
+                        pblock2->GetFloat(maskAngle, t) * .017453292519943295,
+                        getF(maskU)*.01,getF(maskV)*.01);
           } else {
             maskData = {};
             maskFile.clear();
           }
+          if(!rules.pattern)
+            flf::Field{pblock2->GetInt(fieldKind,t),getF(fieldSize),
+                       getF(fieldAngle)*.017453292519943295,getF(shiftX),getF(shiftY)}.apply(data,cfg);
           flf::filterLayout(data, cfg, rules);
         }
+        if(list)
+          for(auto &p:data.items)
+            p.scale=rows.at(flf::sourceSlot(p.model,true)).scale(p.scale-1.);
         auto *camera = pblock2->GetINode(lodNode, t);
         double cutoff = pblock2->GetFloat(lodMeters, t);
         if (mixed && camera && cutoff > 0) {
           auto pos = camera->GetNodeTM(t).GetTrans();
           for (auto &p : data.items)
-            if (p.model < 8 && flf::distant(p, {pos.x, pos.y, pos.z},
+            if ((p.model < 8 || (list && rows.at(flf::sourceSlot(p.model,true)).kind!=12)) && flf::distant(p, {pos.x, pos.y, pos.z},
                                             cfg.metersPerUnit, cutoff))
               p.model += 2;
         }
@@ -998,8 +1113,7 @@ public:
             f.setVerts(b, b + j + 1, b + 1 + (j + 1) % 4);
             f.setEdgeVisFlags(1, 1, 1);
             f.setSmGroup(0);
-            f.setMatID(mixed ? (pt.model < 8 ? pt.model / 4 : pt.model - 6)
-                             : pt.model + 2);
+            f.setMatID(flf::sourceSlot(pt.model,mixed));
           }
         }
         mesh.InvalidateGeomCache();
@@ -1096,8 +1210,8 @@ public:
     OutputDebugStringW(L"Forest Lite Fast: single mesh requested\n");
     del = FALSE;
     UpdateMesh(t);
-    std::array<flf::Size, 10> sizes{};
-    for (int j = 0; j < (generatedPlants ? 10 : 2); ++j)
+    std::array<flf::Size, flf::meshLimit> sizes{};
+    for (int j = 0; j < (generatedPlants ? flf::meshLimit : 2); ++j)
       sizes[j] = {size_t(models[j].getNumVerts()),
                   size_t(models[j].getNumFaces())};
     const auto plan = flf::planMesh(data.items, sizes, generatedPlants);

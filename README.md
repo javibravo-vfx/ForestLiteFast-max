@@ -1,8 +1,18 @@
 <p align="center"><img src="assets/ForestLiteFast.png" width="104" alt="Forest Lite Fast"></p>
 
-# Forest Lite Fast 0.6.2 experimental · 3ds Max 2027
+# Forest Lite Fast 0.7.0 experimental · 3ds Max 2027
 
 Cerrá Max y actualizá Forest Lite Fast desde Studio Installer. Evitá cargar una segunda copia manual del DLO.
+
+## Geometry y Distribution · 0.7.0
+
+El panel conserva 108 unidades de ancho. Al abrirlo se ven terreno, Geometry y Distribution. Las guías 3D, el pincel y la vista XY siguen disponibles.
+
+1. Elegí el terreno. En Geometry agregá plantas con Add o elegí un objeto con Pick y pulsá el Add de esa fila. Hay hasta 32 entradas. Los símbolos distinguen pastos, árboles y modelos. Los colores de la vista XY se repiten cada cuatro entradas.
+2. Seleccioná una entrada para editarla. Weight es relativo. Min y Max scale son multiplicadores. Height y Patch usan metros, con cero para altura automática o sin manchas. Confirmá con Apply to selected. Copy duplica, Mute silencia y Delete elimina. Una fila vacía se reutiliza.
+3. Add activa Use list. La lista es independiente de la mezcla clásica y empieza vacía. Desmarcá Use list para volver a Classic plants y Classic models. Cargar un preset vuelve al modo clásico y conserva la lista. La escala de cada fila reemplaza la escala clásica. Density & spacing controla la densidad global. La primera planta activa con peso positivo define la densidad base salvo que marques Items / m2.
+4. En Distribution usá More para ver Hex, Noise, Perlin, Voronoi, Islands y Clumps. Back vuelve a las primeras seis recetas. Hex usa filas alternadas con separación Y igual a 0,866 veces X al cargarla. Los cinco mapas filtran candidatos aleatorios en XY de mundo según Size, Angle y Shift X/Y. Las grillas ignoran el mapa procedural. En Placement, Image permite combinar una imagen con la distribución y desplazarla con Shift U/V en porcentaje del terreno. Path, Reference y partículas siguen sus propias posiciones.
+5. Para probar la mezcla usá un plano de 20 × 20 m, Pine y Birch con pesos 3 y 1, Items / m2 activado y Density de 0,5. Elegí Islands y variá Size. Para diagnosticar la grilla volvé a Grid y revisá las máscaras activas.
 
 ## Grillas · 0.6.2
 
