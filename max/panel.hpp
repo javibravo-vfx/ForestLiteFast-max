@@ -9,6 +9,16 @@
 #include <cmath>
 #include <functional>
 namespace flf {
+// 3ds Max does not let Qt scale its windows, so every size in this file is
+// written for 100% and multiplied by the scale of the display.
+inline double uiScale = 1;
+inline int px(double v) { return int(std::lround(v * uiScale)); }
+inline void readScale() {
+  const double font = QFontInfo(QApplication::font()).pixelSize() / 11.;
+  const auto *screen = QGuiApplication::primaryScreen();
+  const double dpi = screen ? screen->logicalDotsPerInchX() / 96 : 1;
+  uiScale = std::clamp(std::max(font, dpi), 1., 4.);
+}
 struct PanelState {
   struct Model {
     QString name;
@@ -42,33 +52,32 @@ inline QColor modelColor(int i) {
 }
 inline const char *panelStyle = R"(
 #flf {background:#383838;}
-#flf QWidget {color:#d0d0d0; font-size:11px;}
+#flf QWidget {color:#d0d0d0; font-size:11px; font-weight:400;}
 #flf QFrame#card {background:#2e2e2e; border:1px solid #444; border-radius:4px;}
 #flf QLabel {background:transparent; border:0;}
 #flf QLabel#head {color:#4ec9c9; font-weight:600;}
-#flf QLabel#name {color:#fff; font-size:12px; font-weight:600;}
 #flf QLabel#count {color:#b4f4f1; background:#213c40; border-radius:3px; padding:1px 5px;}
 #flf QLabel#note {color:#e0c060; background:#3a3420; border-radius:3px; padding:4px 6px;}
 #flf QLabel#dim {color:#8c8c8c;}
-#flf QPushButton {background:#3c3c3c; border:1px solid #505050; border-radius:3px; padding:3px 4px; min-width:0;}
+#flf QPushButton {background:#3c3c3c; border:1px solid #505050; border-radius:3px; padding:0 2px; min-width:0; min-height:20px; max-height:20px;}
 #flf QPushButton:hover {border-color:#4ec9c9; color:#fff;}
 #flf QPushButton:checked {background:#213c40; border-color:#459fa4; color:#b4f4f1;}
 #flf QPushButton#main {background:#277d8a; border-color:#4ec9c9; color:#fff;}
-#flf QToolButton {background:transparent; border:0; color:#9a9a9a; font-size:13px;}
+#flf QToolButton {background:transparent; border:0; padding:0; margin:0;  color:#9a9a9a; font-size:13px;}
 #flf QToolButton:hover {color:#fff;}
-#flf QPushButton#fold {background:transparent; border:0; color:#4ec9c9; font-weight:600; text-align:left; padding:0;}
+#flf QPushButton#fold {background:transparent; border:0; color:#4ec9c9; font-weight:600; text-align:left; padding:0; min-height:16px; max-height:16px;}
 #flf QPushButton#fold:hover {color:#b4f4f1;}
-#flf QPushButton#entry {background:transparent; border:0; text-align:left; padding:0;}
+#flf QPushButton#entry {background:transparent; border:0; text-align:left; padding:0; min-height:16px; max-height:16px;}
 #flf QPushButton#entry:hover {color:#fff;}
-#flf QToolButton#tile {background:#1f1f1f; border:1px solid #444; border-radius:3px; color:#b0b0b0; font-size:9px; padding:1px 0;}
+#flf QToolButton#tile {background:#1f1f1f; border:1px solid #444; border-radius:3px; color:#b0b0b0; font-size:8px; padding:1px 0; min-height:36px; max-height:36px;}
 #flf QToolButton#tile:hover {border-color:#4ec9c9; color:#fff;}
 #flf QToolButton#tile:checked {background:#213c40; border-color:#4ec9c9; color:#b4f4f1;}
 #flf QCheckBox {background:transparent; spacing:5px;}
 #flf QCheckBox::indicator {width:11px; height:11px; background:#1f1f1f; border:1px solid #555; border-radius:2px;}
 #flf QCheckBox::indicator:checked {background:#4ec9c9; border-color:#4ec9c9;}
-#flf QAbstractSpinBox {background:#1f1f1f; border:1px solid #444; border-radius:3px; padding:1px 2px; selection-background-color:#277d8a;}
+#flf QAbstractSpinBox {background:#1f1f1f; border:1px solid #444; border-radius:3px; padding:0 3px; margin:0; min-width:50px; max-width:50px; min-height:18px; max-height:18px; selection-background-color:#277d8a;}
 #flf QAbstractSpinBox:focus {border-color:#4ec9c9;}
-#flf QSlider {background:transparent; min-height:16px;}
+#flf QSlider {background:transparent; min-height:16px; max-height:16px;}
 #flf QSlider::groove:horizontal {height:3px; background:#4a4a4a; border-radius:1px;}
 #flf QSlider::sub-page:horizontal {background:#459fa4; border-radius:1px;}
 #flf QSlider::handle:horizontal {background:#b0b0b0; width:9px; margin:-4px 0; border-radius:4px;}
@@ -91,7 +100,7 @@ class TopView : public QWidget {
   QRectF area;
 
 public:
-  TopView() { setFixedHeight(96); }
+  TopView() { setFixedHeight(px(96)); }
   void show(const PanelState &s) {
     dots = s.dots, area = s.bounds;
     update();
@@ -107,9 +116,10 @@ public:
       p.drawText(rect(), Qt::AlignCenter, "Top view");
       return;
     }
-    const double k = std::min((width() - 12) / std::max(area.width(), 1e-9),
-                              (height() - 12) / std::max(area.height(), 1e-9));
-    const double size = dots.size() > 800 ? .9 : dots.size() > 200 ? 1.3 : 2;
+    const double k = std::min((width() - px(12)) / std::max(area.width(), 1e-9),
+                              (height() - px(12)) / std::max(area.height(), 1e-9));
+    const double size =
+        (dots.size() > 800 ? .9 : dots.size() > 200 ? 1.3 : 2) * uiScale;
     p.setPen(Qt::NoPen);
     for (auto &[d, model] : dots) {
       p.setBrush(modelColor(model));
@@ -131,16 +141,18 @@ inline QPixmap recipePicture(const Recipe &r, double ratio) {
   const double w = 12, h = 8;
   auto out = generate({{{0, 0, 0}, {w, 0, 0}, {w, h, 0}},
                        {{0, 0, 0}, {w, h, 0}, {0, h, 0}}}, c, g, f);
-  QPixmap px(QSize(30, 20) * ratio);
-  px.setDevicePixelRatio(ratio);
-  px.fill(Qt::transparent);
-  QPainter p(&px);
+  QPixmap out1(QSize(30, 20) * ratio * uiScale);
+  out1.setDevicePixelRatio(ratio * uiScale);
+  out1.fill(Qt::transparent);
+  QPainter p(&out1);
   p.setRenderHint(QPainter::Antialiasing);
   p.setPen(Qt::NoPen);
   p.setBrush(QColor("#4ec9c9"));
   for (auto &i : out.items)
     p.drawEllipse(QPointF(i.m[9] * 30 / w, i.m[10] * 20 / h), .75, .75);
-  return px;
+  p.end();
+  out1.setDevicePixelRatio(ratio);
+  return out1;
 }
 class Panel : public QWidget {
   using Key = std::pair<Param, int>;
@@ -213,9 +225,14 @@ class Panel : public QWidget {
     b->setFocusPolicy(Qt::NoFocus);
     return b;
   }
+  QFontMetrics metrics() const {
+    QFont f = font();
+    f.setPixelSize(px(11));
+    return QFontMetrics(f);
+  }
   static QHBoxLayout *line(QVBoxLayout *v, int spacing = 4) {
     auto *h = new QHBoxLayout;
-    h->setSpacing(spacing);
+    h->setSpacing(px(spacing));
     v->addLayout(h);
     return h;
   }
@@ -227,8 +244,8 @@ class Panel : public QWidget {
     auto *f = new QFrame;
     f->setObjectName("card");
     auto *v = new QVBoxLayout(f);
-    v->setContentsMargins(7, 5, 7, 7);
-    v->setSpacing(4);
+    v->setContentsMargins(px(6), px(5), px(6), px(6));
+    v->setSpacing(px(4));
     root->addWidget(f);
     if (!folds) {
       v->addWidget(label(title, "head"));
@@ -242,14 +259,14 @@ class Panel : public QWidget {
     auto *body = new QWidget;
     auto *inner = new QVBoxLayout(body);
     inner->setContentsMargins(0, 0, 0, 0);
-    inner->setSpacing(4);
+    inner->setSpacing(px(4));
     v->addWidget(body);
     auto apply = [head, body, title, v](bool on) {
       head->setText((on ? QString(QChar(0x25BE)) : QString(QChar(0x25B8))) +
                     "  " + title);
       body->setVisible(on);
-      v->setSpacing(on ? 4 : 0);
-      v->setContentsMargins(7, 5, 7, on ? 7 : 5);
+      v->setSpacing(on ? px(4) : 0);
+      v->setContentsMargins(px(6), px(5), px(6), px(on ? 6 : 5));
     };
     apply(open[title]);
     connect(head, &QPushButton::clicked, this, [this, apply, title] {
@@ -284,17 +301,17 @@ class Panel : public QWidget {
     r.holder->setToolTip(tip);
     auto *h = new QHBoxLayout(r.holder);
     h->setContentsMargins(0, 0, 0, 0);
-    h->setSpacing(5);
+    h->setSpacing(px(5));
     auto *l = label(name);
-    l->setFixedWidth(56);
+    l->setFixedWidth(px(56));
     r.slider = new QSlider(Qt::Horizontal);
     r.slider->setRange(0, 1000);
-    r.slider->setMinimumWidth(40);
+    r.slider->setMinimumWidth(px(40));
     r.box = new QDoubleSpinBox;
     r.box->setDecimals(decimals);
     r.box->setRange(lo, most > 0 ? most : hi);
     r.box->setSuffix(suffix);
-    r.box->setFixedWidth(62);
+    r.box->setFixedWidth(px(58));
     hookSpin(r.box);
     h->addWidget(l);
     h->addWidget(r.slider, 1);
@@ -326,7 +343,7 @@ class Panel : public QWidget {
     auto *h = line(v, 5);
     if (!name.isEmpty()) {
       auto *l = label(name);
-      l->setFixedWidth(56);
+      l->setFixedWidth(px(56));
       h->addWidget(l);
     }
     auto *b = button(none, tip);
@@ -341,8 +358,8 @@ class Panel : public QWidget {
     auto &h = holders[id];
     h.button->setText(text.isEmpty()
                           ? h.empty
-                          : QFontMetrics(font()).elidedText(text, Qt::ElideMiddle,
-                                                            id == pTerrain ? 130 : 88));
+                          : metrics().elidedText(text, Qt::ElideMiddle,
+                                                            px(id == pTerrain ? 130 : 84)));
     h.clear->setVisible(!text.isEmpty());
   }
   QCheckBox *check(QVBoxLayout *v, Param id, const QString &name,
@@ -387,17 +404,18 @@ class Panel : public QWidget {
           QString("%1%").arg(sum ? std::lround(100 * weight(i) / sum) : 0));
   }
   void updateChip(size_t i) {
-    QPixmap px(QSize(20, 20));
-    px.setDevicePixelRatio(2);
-    px.fill(Qt::transparent);
-    QPainter p(&px);
+    QPixmap dot(QSize(20, 20) * uiScale);
+    dot.setDevicePixelRatio(2 * uiScale);
+    dot.fill(Qt::transparent);
+    QPainter p(&dot);
     p.setRenderHint(QPainter::Antialiasing);
     auto c = modelColor(int(i));
     p.setPen(QPen(c, 1.2));
     p.setBrush(state.models[i].muted ? QBrush(Qt::NoBrush) : QBrush(c));
     p.drawEllipse(QRectF(1.5, 1.5, 7, 7));
     p.end();
-    entries[i].chip->setIcon(px);
+    dot.setDevicePixelRatio(2);
+    entries[i].chip->setIcon(dot);
   }
   void rebuildModels() {
     for (auto &e : entries) {
@@ -418,13 +436,13 @@ class Panel : public QWidget {
       e.holder = new QWidget;
       auto *v = new QVBoxLayout(e.holder);
       v->setContentsMargins(0, 0, 0, 0);
-      v->setSpacing(0);
+      v->setSpacing(px(0));
       auto *h = line(v, 4);
       e.chip = tool({}, "Turn this model on or off");
-      e.chip->setIconSize({10, 10});
-      e.chip->setFixedWidth(14);
-      e.name = button(QFontMetrics(font()).elidedText(state.models[i].name,
-                                                      Qt::ElideMiddle, 128),
+      e.chip->setIconSize({px(10), px(10)});
+      e.chip->setFixedWidth(px(14));
+      e.name = button(metrics().elidedText(state.models[i].name,
+                                                      Qt::ElideMiddle, px(128)),
                       state.models[i].name + "\nClick for its own settings");
       e.name->setObjectName("entry");
       auto *x = tool(QString(QChar(0x00D7)), "Remove this model");
@@ -437,14 +455,14 @@ class Panel : public QWidget {
       e.weight->setValue(int(std::lround(state.models[i].weight)));
       e.weight->setToolTip("How much of the scatter uses this model");
       e.share = label({}, "dim");
-      e.share->setFixedWidth(30);
+      e.share->setFixedWidth(px(30));
       e.share->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
       h->addWidget(e.weight, 1);
       h->addWidget(e.share);
       e.details = new QWidget;
       auto *d = new QVBoxLayout(e.details);
-      d->setContentsMargins(8, 1, 0, 4);
-      d->setSpacing(3);
+      d->setContentsMargins(0, px(1), 0, px(4));
+      d->setSpacing(px(3));
       row(d, pSizes, "Size", "Scale of this model only", .01, 5, 2, 2, "x", 1000, n);
       row(d, pPatches, "Patches",
           "Grows only in patches of this size. 0 = everywhere", 0, 50, 2, 1,
@@ -487,19 +505,32 @@ class Panel : public QWidget {
   QPushButton *pickModel;
 
 public:
-  Panel(PanelActions a, QWidget *parent = nullptr)
+  Panel(PanelActions a, QWidget *parent = nullptr, const char *version = "")
       : QWidget(parent), act(std::move(a)) {
+    readScale();
     const QString degrees(QChar(0x00B0));
     setObjectName("flf");
     setAttribute(Qt::WA_StyledBackground);
-    setStyleSheet(panelStyle);
+    QString style = panelStyle;
+    static const QRegularExpression size("(\\d+)px");
+    for (qsizetype from = 0;;) {
+      const auto m = size.match(style, from);
+      if (!m.hasMatch())
+        break;
+      // Hairlines stay thin.
+      const int n = m.captured(1).toInt();
+      const QString to = QString("%1px").arg(n == 1 ? 1 : px(n));
+      style.replace(m.capturedStart(), m.capturedLength(), to);
+      from = m.capturedStart() + to.size();
+    }
+    setStyleSheet(style);
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(4, 5, 4, 5);
-    root->setSpacing(5);
+    root->setContentsMargins(px(4), px(5), px(4), px(5));
+    root->setSpacing(px(5));
     auto *top = line(root);
-    top->addWidget(label("Forest Lite Fast", "name"));
+    top->addWidget(count = label("...", "count"));
     top->addStretch();
-    top->addWidget(count = label("0", "count"));
+    top->addWidget(label(QString("v") + version, "dim"));
     count->setToolTip("Plants in the render");
     root->addWidget(note = label({}, "note"));
     note->setWordWrap(true);
@@ -507,7 +538,7 @@ public:
     auto *v = card(root, "Models", false);
     v->addWidget(empty = label("Add the plants to scatter.", "dim"));
     v->addLayout(list = new QVBoxLayout);
-    list->setSpacing(3);
+    list->setSpacing(px(3));
     auto *h = line(v, 3);
     h->addWidget(pickModel = button("+ Pick", "Click models in the viewport. "
                                               "Right-click to finish"));
@@ -557,13 +588,13 @@ public:
         1, 0, "%");
     h = line(v, 5);
     auto *l = label("Seed");
-    l->setFixedWidth(56);
+    l->setFixedWidth(px(56));
     h->addWidget(l);
     auto *shuffle = button("Shuffle", "Try another arrangement");
     h->addWidget(shuffle, 1);
     h->addWidget(seed = new QSpinBox);
     seed->setRange(0, 100000000);
-    seed->setFixedWidth(62);
+    seed->setFixedWidth(px(58));
     hookSpin(seed);
     connect(seed, &QSpinBox::valueChanged, this,
             [this](int s) { act.set(pSeed, 0, s, 0); });
@@ -573,7 +604,7 @@ public:
 
     v = card(root, "Pattern", true);
     auto *g = new QGridLayout;
-    g->setSpacing(3);
+    g->setSpacing(px(2));
     v->addLayout(g);
     int n = 0;
     for (auto &r : recipes) {
@@ -581,7 +612,7 @@ public:
       b->setCheckable(true);
       b->setAutoExclusive(true);
       b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-      b->setIconSize({30, 20});
+      b->setIconSize({px(30), px(20)});
       b->setIcon(recipePicture(r, 2));
       b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
       g->addWidget(b, n / 5, n % 5);
@@ -632,7 +663,7 @@ public:
 
     v = card(root, "Advanced", true);
     v->addWidget(label("Plant on", "dim"));
-    place = choice(v, pPlace, {{"Surface", "Over the surface"},
+    place = choice(v, pPlace, {{"Ground", "Over the surface"},
                                {"Path", "Along a spline"},
                                {"Points", "On the children of a helper"},
                                {"PFlow", "On Particle Flow particles"}});
@@ -658,6 +689,7 @@ public:
     connect(mats, &QPushButton::clicked, this, [this] { act.materials(); });
     v->addWidget(mats);
     rebuildModels();
+    note->hide();
   }
   bool eventFilter(QObject *o, QEvent *e) override {
     if (act.typing && (e->type() == QEvent::FocusIn || e->type() == QEvent::FocusOut))

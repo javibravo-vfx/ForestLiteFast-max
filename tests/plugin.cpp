@@ -46,7 +46,8 @@ int main(int argc, char **argv) {
   MSTR rollup;
   int x = 0, y = 0;
   auto *ui = desc.CreateQtWidget(*f, *f->pblock2, 0, rollup, x, y);
-  ui->SetParamBlock(f, f->pblock2);
+  INode stranger; // 3ds Max may pass something else as the owner
+  ui->SetParamBlock(&stranger, f->pblock2);
   auto note = [&] { return ui->findChild<QLabel *>("note")->text(); };
   auto press = [&](const char *name) {
     for (auto *q : ui->findChildren<QPushButton *>())
@@ -69,8 +70,9 @@ int main(int argc, char **argv) {
   core.list.n = {&a, &b, &a};
   CHECK(press("+ List"));
   CHECK(f->pblock2->Count(pModels) == 2 && f->pblock2->Count(pWeights) == 2);
-  CHECK(f->NumberOfRenderMeshes() == 500 && theHold.depth == 0);
-  CHECK(ui->findChild<QLabel *>("count")->text() == "500 plants");
+  const int n = f->NumberOfRenderMeshes();
+  CHECK(n > 460 && n < 560 && theHold.depth == 0);
+  CHECK(ui->findChild<QLabel *>("count")->text() == QString("%1 plants").arg(n));
 
   // Materials: every sub-material kept, face ids point at the right one.
   CHECK(self.mtl && self.mtl->subs == (std::vector<Mtl *>{&bark, &leaves, &stone}));
@@ -79,7 +81,7 @@ int main(int argc, char **argv) {
   Matrix3 tm;
   Interval valid;
   int trees = 0;
-  for (int i = 0; i < 500; i++) {
+  for (int i = 0; i < n; i++) {
     auto *m = f->GetMultipleRenderMesh(0, &self, v, del, i);
     f->GetMultipleRenderMeshTM(0, &self, v, i, tm, valid);
     CHECK(!del);
@@ -108,7 +110,7 @@ int main(int argc, char **argv) {
 
   // Single mesh for other renderers: same geometry, UVs and ids.
   auto *one = f->GetRenderMesh(0, &self, v, del);
-  CHECK(del && one->getNumFaces() == trees * 2 + (500 - trees));
+  CHECK(del && one->getNumFaces() == trees * 2 + (n - trees));
   CHECK(one->getNumMapVerts(1) == 1 + trees * 3);
   for (auto &t : one->maps[1].f)
     for (auto q : t.t)
@@ -116,7 +118,7 @@ int main(int argc, char **argv) {
   Box3 box;
   f->pblock2->SetValue(pPreview, 0, 1);
   f->GetLocalBoundBox(0, &self, nullptr, box);
-  CHECK(f->mesh.getNumFaces() == 5 * 12);
+  CHECK(f->mesh.getNumFaces() == n / 100 * 12);
   for (auto p : one->vs)
     CHECK(p.x >= box.pmin.x && p.x <= box.pmax.x && p.y >= box.pmin.y &&
           p.y <= box.pmax.y && p.z >= box.pmin.z && p.z <= box.pmax.z);
@@ -126,11 +128,32 @@ int main(int argc, char **argv) {
     f->pblock2->SetValue(pDisplay, 0, mode);
     f->pblock2->SetValue(pPreview, 0, 100);
     f->UpdateMesh(0);
-    CHECK(f->mesh.getNumFaces() == (mode == dDots    ? 500
-                                    : mode == dBoxes ? 6000
+    CHECK(f->mesh.getNumFaces() == (mode == dDots    ? n
+                                    : mode == dBoxes ? n * 12
                                                      : one->getNumFaces()));
-    CHECK(f->NumberOfRenderMeshes() == 500);
+    CHECK(f->NumberOfRenderMeshes() == n);
   }
+  // A bigger plane keeps its plants: the case reported by the first tester.
+  std::vector<Point3> was;
+  for (auto &i : f->data.items)
+    was.push_back(Point3(i.m[9], i.m[10], i.m[11]));
+  const auto plane = ground.m.vs;
+  for (auto &v : ground.m.vs)
+    v = {v.x ? 16000.f : -3000.f, v.y ? 14000.f : -2000.f, 0};
+  f->pblock2->ping(pTerrain);
+  f->UpdateMesh(0);
+  int kept = 0;
+  for (auto p : was)
+    for (auto &i : f->data.items)
+      if (near(p, Point3(i.m[9], i.m[10], i.m[11]), 1)) {
+        kept++;
+        break;
+      }
+  CHECK(f->NumberOfRenderMeshes() > n * 2 && kept > n * .95);
+  ground.m.vs = plane;
+  f->pblock2->ping(pTerrain);
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() == n);
   // Cache: nothing is rebuilt between frames, sliders do not reread models.
   int builds = f->builds, reads = tree.reads;
   for (int t = 0; t < 50; t++)
@@ -321,6 +344,20 @@ int main(int argc, char **argv) {
   f->pblock2->SetValue(pPlace, 0, int(onSurface));
   ui->UpdateUI(0);
 
+  // Nobody to talk to: nothing may crash.
+  {
+    int a1 = 0, a2 = 0;
+    auto *lost = desc.CreateQtWidget(*f, *f->pblock2, 0, rollup, a1, a2);
+    for (auto *q : lost->findChildren<QAbstractButton *>())
+      if (q->text() != "+ Plant")
+        q->click();
+    for (auto *q : lost->findChildren<QAction *>())
+      q->trigger();
+    for (auto *q : lost->findChildren<QSlider *>())
+      q->setValue(5);
+    lost->SetParamBlock(nullptr, nullptr);
+    delete lost;
+  }
   // Closing the panel in the middle of a pick.
   press("+ Pick");
   CHECK(core.mode);

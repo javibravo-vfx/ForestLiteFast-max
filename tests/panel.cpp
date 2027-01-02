@@ -9,6 +9,13 @@ using namespace flf;
   }
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
+  if (argc > 2) { // what 3ds Max does to plain Qt controls at 150%
+    QFont f = app.font();
+    f.setPixelSize(17);
+    app.setFont(f);
+    app.setStyleSheet("QAbstractSpinBox {min-height:34px;} QPushButton "
+                      "{min-height:28px; padding:6px;} QToolButton {padding:6px;}");
+  }
   struct Edit {
     Param id;
     int index;
@@ -27,7 +34,7 @@ int main(int argc, char **argv) {
   a.listModels = a.materials = a.paint = [] {};
   a.addPlant = [&](int k) { species = k; };
   a.removeModel = [&](int i) { removed = i; };
-  Panel p(a);
+  Panel p(a, nullptr, "0.8.1");
   PanelState s;
   s.values = {{pDensity, .05}, {pSpacing, 2.5}, {pMinScale, .8}, {pMaxScale, 1.2},
               {pRotation, 360}, {pTilt, 3}, {pAlign, 0}, {pSlope, 45},
@@ -42,16 +49,16 @@ int main(int argc, char **argv) {
   auto shot = [&](const char *name) {
     if (argc < 2)
       return;
-    p.setFixedWidth(224);
+    p.setFixedWidth(px(194));
     p.setVisible(true);
     for (int i = 0; i < 3; i++) {
       QApplication::processEvents();
       p.adjustSize();
     }
-    QPixmap px(QSize(p.width() * 2, p.height() * 2));
-    px.setDevicePixelRatio(2);
-    p.render(&px);
-    px.save(QString(argv[1]) + "/" + name);
+    QPixmap out(QSize(p.width(), p.height()) * (uiScale > 1 ? 1 : 2));
+    out.setDevicePixelRatio(uiScale > 1 ? 1 : 2);
+    p.render(&out);
+    out.save(QString(argv[1]) + "/" + name);
   };
   auto press = [&](const QString &text) {
     for (auto *b : p.findChildren<QAbstractButton *>())

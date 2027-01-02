@@ -266,6 +266,7 @@ class Forest final : public SimpleObject2 {
   std::vector<std::unique_ptr<Source>> sources;
   std::vector<Triangle> surface;
   Vec surfaceLow, surfaceHigh;
+  Frame frame;
   Interval sourceValid = NEVER;
   bool proxies = false, badImage = false, noGuides = false;
   int openSplines = 0;
@@ -289,9 +290,20 @@ class Forest final : public SimpleObject2 {
     sources.clear();
     proxies = false;
     Mesh ground;
+    frame = {};
     INode *node = pblock2->GetINode(pTerrain, t);
     if (snapshot(node, t, ground, sourceValid)) {
       auto tm = worldTM(node, t, sourceValid);
+      // Position and rotation only: scaling the surface must not move plants.
+      const Matrix3 pivot = node->GetNodeTM(t, &sourceValid);
+      auto row = [&](int i) {
+        const Point3 p = pivot.GetRow(i);
+        return Vec{p.x, p.y, p.z};
+      };
+      frame.origin = row(3);
+      frame.x = unit(row(0));
+      frame.y = unit(row(1) - frame.x * dot(row(1), frame.x));
+      frame.z = cross(frame.x, frame.y);
       const bool flip = tm.Parity();
       auto v = [&](DWORD i) {
         Point3 p = ground.getVert(int(i)) * tm;
@@ -312,14 +324,14 @@ class Forest final : public SimpleObject2 {
         }
     }
     int slot = 0;
-    const double unit = GetSystemUnitScale(UNITS_METERS);
+    const double scale = GetSystemUnitScale(UNITS_METERS);
     for (int i = 0; i < pblock2->Count(pModels); i++) {
       if (const int kind = entryInt(pKinds, i, 0); kind > 0) {
         // Two variants, each with a simpler version for the distance.
         const int first = int(sources.size());
         for (int k = 0; k < 4; k++) {
           auto s = std::make_unique<Source>();
-          build(grow(std::min(kind, speciesCount), k % 2, k > 1), s->mesh, unit,
+          build(grow(std::min(kind, speciesCount), k % 2, k > 1), s->mesh, scale,
                 slot);
           measure(*s);
           s->entry = i;
@@ -385,6 +397,7 @@ class Forest final : public SimpleObject2 {
     Filters f;
     f.metersPerUnit = c.metersPerUnit;
     f.seed = c.seed;
+    f.frame = c.frame;
     openSplines = 0;
     for (auto [id, loops] : {std::pair{pInclude, &f.include}, {pExclude, &f.exclude}})
       for (int i = 0; i < pblock2->Count(id); i++) {
@@ -558,6 +571,7 @@ public:
       ivalid &= sourceValid;
       Config c;
       c.metersPerUnit = GetSystemUnitScale(UNITS_METERS);
+      c.frame = frame;
       c.density = value(pDensity, t, ivalid);
       c.minDistance = value(pSpacing, t, ivalid);
       c.maxSlope = value(pSlope, t, ivalid);
@@ -894,6 +908,22 @@ public:
 };
 void *Descriptor::Create(BOOL) { return new Forest; }
 
+#ifdef _MSC_VER
+// No C++ objects here: __try does not allow them.
+int noteCrash(EXCEPTION_POINTERS *e, DWORD *code, void **at) {
+  *code = e->ExceptionRecord->ExceptionCode;
+  *at = e->ExceptionRecord->ExceptionAddress;
+  return EXCEPTION_EXECUTE_HANDLER;
+}
+bool runGuarded(void (*fn)(void *), void *data, DWORD *code, void **at) {
+  __try {
+    fn(data);
+    return false;
+  } __except (noteCrash(GetExceptionInformation(), code, at)) {
+    return true;
+  }
+}
+#endif
 // The brush needs Max's mouse tracking and viewport drawing, which are only
 // simple to reach from MAXScript. The script is fixed: no scene text is run.
 void startBrush() {
@@ -901,13 +931,29 @@ void startBrush() {
 #include "brush.inl"
       , MAXScript::ScriptSource::NonEmbedded, TRUE);
 }
+// Runs fn(data). A crash inside returns false and where it happened.
+bool guarded(void (*fn)(void *), void *data, QString &where) {
+#ifdef _MSC_VER
+  DWORD code = 0;
+  void *at = nullptr;
+  if (!runGuarded(fn, data, &code, &at))
+    return true;
+  where = QString("%1 +%2").arg(code, 8, 16, QChar('0')).arg(
+      qlonglong(static_cast<char *>(at) - static_cast<char *>(static_cast<void *>(module))), 0, 16);
+  return false;
+#else
+  (void)where;
+  fn(data);
+  return true;
+#endif
+}
 // Connects the panel to the parameter block.
 class Bridge final : public MaxSDK::QMaxParamBlockWidget {
   Forest *forest = nullptr;
   IParamBlock2 *block = nullptr;
   Panel *panel = nullptr;
   QString hint;
-  bool dragging = false, typing = false, busy = false;
+  bool dragging = false, typing = false, busy = false, broken = false;
 
   struct NodeFilter final : PickNodeCallback {
     Bridge *owner = nullptr;
@@ -961,10 +1007,22 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     return forest && forest->usable(n, now(), what);
   }
   void refresh() {
-    if (!forest)
+    if (!forest || broken)
       return;
-    auto s = forest->state(now());
-    s.pickHint = hint;
+    QString where;
+    if (guarded(
+            [](void *p) {
+              auto *self = static_cast<Bridge *>(p);
+              auto s = self->forest->state(now());
+              s.pickHint = self->hint;
+              self->panel->show(s);
+            },
+            this, where))
+      return;
+    broken = true; // never take the scene down because of the panel
+    PanelState s;
+    s.count = "Panel stopped";
+    s.note = "Save your scene and report this code: " + where;
     panel->show(s);
   }
   void redraw() {
@@ -972,6 +1030,8 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     refresh();
   }
   template <class F> void undoable(const MCHAR *name, F change) {
+    if (!forest || !block || broken)
+      return;
     theHold.Begin();
     busy = true; // one recalculation at the end, not one per parameter
     change();
@@ -1009,7 +1069,7 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
       block->SetValue(id, now(), int(std::lround(v)));
   }
   void edit(Param id, int index, double v, int drag) {
-    if (!block)
+    if (!forest || !block || broken)
       return;
     // A whole drag is one undo step.
     if (drag == 1) {
@@ -1095,6 +1155,8 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     });
   }
   void pick(Param target) {
+    if (!forest || !block || broken)
+      return;
     auto *ip = GetCOREInterface();
     ip->ClearPickMode();
     if (target == pImage) {
@@ -1122,6 +1184,8 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     ip->SetPickMode(&p);
   }
   void paint() {
+    if (!forest || !block || broken)
+      return;
     if (!block->GetINode(pTerrain, now()) || block->GetInt(pPlace, now()) != onSurface) {
       hint = "Painting needs a surface.";
       refresh();
@@ -1168,7 +1232,7 @@ public:
         on ? DisableAccelerators() : EnableAccelerators();
       typing = on;
     };
-    panel = new Panel(a, this);
+    panel = new Panel(a, this, FLF_VERSION);
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->addWidget(panel);
@@ -1183,8 +1247,13 @@ public:
     }
   }
   void SetParamBlock(ReferenceMaker *owner, IParamBlock2 *const b) override {
-    forest = static_cast<Forest *>(owner);
+    // Ask the block itself: what Max passes as owner is not always the Forest.
     block = b;
+    forest = nullptr;
+    for (ReferenceMaker *o : {b ? b->GetOwner() : nullptr, owner})
+      if (!forest && o && o->SuperClassID() == GEOMOBJECT_CLASS_ID &&
+          o->ClassID() == cid)
+        forest = static_cast<Forest *>(o);
     refresh();
   }
   void UpdateUI(const TimeValue) override {
@@ -1199,7 +1268,7 @@ public:
 MaxSDK::QMaxParamBlockWidget *
 Descriptor::CreateQtWidget(ReferenceMaker &, IParamBlock2 &, const MapID,
                            MSTR &rollup, int &, int &) {
-  rollup = L"Forest Lite Fast";
+  rollup = title;
   return new Bridge;
 }
 } // namespace

@@ -14,7 +14,7 @@ Use Studio Installer with 3ds Max closed. Or copy the `ForestLiteFast` folder of
 ## Use
 
 - **Models**: your own objects, with their materials, scale and pivot, or built-in grass and trees. The slider sets how often each one appears. Click a name for its own size and patches, or the dot to turn it off.
-- **Surface**: plants follow it when it moves. Areas steeper than *Slope* stay empty.
+- **Surface**: plants stay attached to it. Make it bigger and new ones appear at the border, the rest do not move. Areas steeper than *Slope* stay empty.
 - **Look**: start from Forest, Grass or Rocks. *Spacing* keeps plants from overlapping.
 - **Pattern**: grids, rows and natural patches, with a live top view.
 - **Areas & paint**: grow inside or outside closed splines, from an image, by height, or paint with a brush.

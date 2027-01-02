@@ -40,7 +40,19 @@ struct Instance {
   Vec up() const { return unit({m[6], m[7], m[8]}); }
   double scale() const { return length({m[0], m[1], m[2]}); }
 };
+// Plants are anchored to the surface object: its position and rotation, never
+// its size. Growing or reshaping the surface leaves the other plants in place.
+struct Frame {
+  Vec origin; // scene units
+  Vec x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1};
+  Vec local(Vec p) const {
+    p = p - origin;
+    return {dot(p, x), dot(p, y), dot(p, z)};
+  }
+  double yaw() const { return std::atan2(x.y, x.x); }
+};
 struct Config {
+  Frame frame;
   double density = .05;      // plants per square metre of usable surface
   double metersPerUnit = 1;  // scene unit
   double minDistance = 0;    // metres between pivots, 0 = off
@@ -178,63 +190,152 @@ inline void checkConfig(const Config &c) {
                       c.maxSlope + c.minSlope + c.rotation + c.tilt + c.align)))
     throw std::invalid_argument("parameters");
 }
-// Candidates are tried in a fixed order, so raising the density only adds
-// plants: the ones already there never move.
+inline uint64_t mix(uint64_t h) {
+  h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  h = (h ^ (h >> 27)) * 0x94d049bb133111ebULL;
+  return h ^ (h >> 31);
+}
+inline uint64_t cellHash(int64_t i, int64_t j, int layer) {
+  return mix(mix(uint64_t(i) * 0x9e3779b97f4a7c15ULL + uint64_t(layer) + 1) ^
+             uint64_t(j) * 0xc2b2ae3d27d4eb4fULL);
+}
+// How many candidates per m2 leave `density` plants once the ones closer than
+// `gap` are dropped (random sequential adsorption of disks, Schaaf-Talbot).
+// It depends on nothing but these two numbers, so it is the same everywhere.
+inline double candidatesFor(double density, double gap) {
+  if (!(gap > 0))
+    return density;
+  const double unitCover = pi * gap * gap / 4 / .547;
+  double tried = 0;
+  const int steps = 400;
+  for (int i = 0; i < steps; i++) {
+    double x = density * (i + .5) / steps * unitCover;
+    if (x >= .97)
+      return density * 12;
+    double open = (1 - x) * (1 - x) * (1 - x) *
+                  (1 + .812 * x + .4258 * x * x + .0716 * x * x * x);
+    tried += density / steps / open;
+  }
+  // Layers are more even than pure chance, so fewer are lost (measured).
+  return std::min(density + (tried - density) * .75, density * 12);
+}
+// Every square cell of the surface's own space holds one possible plant, in
+// layers of smaller and smaller cells. Each has a fixed place and a fixed
+// density at which it appears, so nothing else can move it: not the size of
+// the surface, its triangles, the other plants or the density.
 inline std::vector<Spot> randomSpots(const std::vector<Triangle> &tris,
                                      const Config &c, Result &result) {
-  std::vector<double> areas;
-  double total = 0, all = 0;
   const Slopes slopes(c);
-  areas.reserve(tris.size());
+  const double u = c.metersPerUnit;
+  double total = 0, all = 0;
   for (auto &t : tris) {
     auto n = cross(t.b - t.a, t.c - t.a);
     double l = length(n);
     all += .5 * l;
     if (slopes.ok(n, l))
       total += .5 * l;
-    areas.push_back(total);
   }
-  const double m2 = c.metersPerUnit * c.metersPerUnit;
-  result.totalArea = all * m2;
-  result.area = total * m2;
+  result.totalArea = all * u * u;
+  result.area = total * u * u;
   result.wanted = std::round(result.area * c.density);
   if (!std::isfinite(result.wanted))
     throw std::invalid_argument("area");
-  result.capped = result.wanted > c.limit;
-  const size_t n = size_t(std::min(result.wanted, double(c.limit)));
-  if (!n)
+  if (!(result.area > 0) || !(c.density > 0))
     return {};
-  auto spot = [&](uint64_t i) {
-    uint64_t k = key(c, i);
-    auto &t = tris[pick(areas, random01(k))];
-    double r = std::sqrt(random01(k + 1)), s = random01(k + 2);
-    return Spot{t.a * (1 - r) + t.b * (r * (1 - s)) + t.c * (r * s),
-                unit(cross(t.b - t.a, t.c - t.a)), 0, i};
+  result.capped = result.wanted > c.limit;
+  const double density =
+      std::min({candidatesFor(c.density, c.minDistance),
+                (c.minDistance > 0 ? 4. : 1.1) * (c.limit + 200.) / result.area});
+  struct Candidate {
+    double appears;
+    Spot spot;
   };
+  constexpr double coarse = 32; // metres, first layer
+  const double yaw = c.frame.yaw();
+  const size_t chunks =
+      std::clamp<size_t>(c.threads, 1, std::min<size_t>(32, 1 + tris.size() / 256));
+  std::vector<std::vector<Candidate>> found(chunks);
+  auto run = [&](size_t part) {
+    auto &out = found[part];
+    for (size_t f = tris.size() * part / chunks; f < tris.size() * (part + 1) / chunks; f++) {
+      auto &t = tris[f];
+      const auto normal = cross(t.b - t.a, t.c - t.a);
+      const double l = length(normal);
+      if (!slopes.ok(normal, l))
+        continue;
+      const Vec a = c.frame.local(t.a) * u, b = c.frame.local(t.b) * u,
+                d = c.frame.local(t.c) * u, n = cross(b - a, d - a);
+      // Work on the side the triangle faces most, so walls get plants too.
+      const double nx = std::abs(n.x), ny = std::abs(n.y), nz = std::abs(n.z);
+      const int axis = nz >= nx && nz >= ny ? 0 : nx >= ny ? 1 : 2;
+      auto flat = [&](Vec v) {
+        return axis == 0 ? std::pair{v.x, v.y}
+               : axis == 1 ? std::pair{v.y, v.z}
+                           : std::pair{v.x, v.z};
+      };
+      const double facing = (axis == 0 ? nz : axis == 1 ? nx : ny) / length(n);
+      const auto [ax, ay] = flat(a);
+      const auto [bx, by] = flat(b);
+      const auto [dx, dy] = flat(d);
+      const double ux = bx - ax, uy = by - ay, vx = dx - ax, vy = dy - ay,
+                   det = ux * vy - uy * vx;
+      if (!(std::abs(det) > 1e-18))
+        continue;
+      const double reach = density / facing; // seen from that side
+      double before = 0, size = coarse;
+      for (int level = 0; before < reach && level < 24; level++, size /= 2) {
+        const double adds = 1 / (size * size);
+        const auto i0 = int64_t(std::floor(std::min({ax, bx, dx}) / size)),
+                   i1 = int64_t(std::floor(std::max({ax, bx, dx}) / size)),
+                   j0 = int64_t(std::floor(std::min({ay, by, dy}) / size)),
+                   j1 = int64_t(std::floor(std::max({ay, by, dy}) / size));
+        for (auto j = j0; j <= j1; j++)
+          for (auto i = i0; i <= i1; i++) {
+            const uint64_t h = cellHash(i, j, level * 3 + axis);
+            const uint64_t k = h ^ mix(uint64_t(c.seed) + 0x51ed2701ULL);
+            const double appears = before + adds * random01(k);
+            if (appears >= reach)
+              continue;
+            const double px = (double(i) + random01(k + 1)) * size - ax,
+                         py = (double(j) + random01(k + 2)) * size - ay;
+            const double s = (px * vy - py * vx) / det,
+                         w = (ux * py - uy * px) / det;
+            if (s < 0 || w < 0 || s + w >= 1)
+              continue;
+            out.push_back({appears * facing,
+                           {t.a + (t.b - t.a) * s + (t.c - t.a) * w,
+                            normal * (1 / l), yaw, h & 0x1fffffff}});
+          }
+        before += adds;
+      }
+    }
+  };
+  {
+    std::vector<std::jthread> pool;
+    for (size_t j = 1; j < chunks; j++)
+      pool.emplace_back(run, j);
+    run(0);
+  }
+  std::vector<Candidate> order;
+  for (auto &part : found)
+    order.insert(order.end(), part.begin(), part.end());
+  // First come, first served, and always in the same order.
+  std::sort(order.begin(), order.end(), [](auto &a, auto &b) {
+    return a.appears != b.appears ? a.appears < b.appears
+                                  : a.spot.p.z < b.spot.p.z;
+  });
   std::vector<Spot> spots;
-  if (!(c.minDistance > 0)) {
-    spots.resize(n);
-    parallel(n, c.threads, [&](size_t a, size_t b) {
-      for (size_t i = a; i < b; i++)
-        spots[i] = spot(i);
-    });
-    return spots;
-  }
-  Spacing grid(c.minDistance / c.metersPerUnit, n);
-  const size_t tries = n * 12 + 64, batch = std::max<size_t>(n, 4096);
-  std::vector<Spot> trial;
-  for (size_t from = 0; from < tries && spots.size() < n; from += batch) {
-    size_t count = std::min(batch, tries - from);
-    trial.resize(count);
-    parallel(count, c.threads, [&](size_t a, size_t b) {
-      for (size_t i = a; i < b; i++)
-        trial[i] = spot(from + i);
-    });
-    for (size_t i = 0; i < count && spots.size() < n; i++)
-      if (grid.add(trial[i].p))
-        spots.push_back(trial[i]);
-  }
-  result.crowded = spots.size() < n;
+  spots.reserve(std::min<size_t>(order.size(), c.limit));
+  if (c.minDistance > 0) {
+    Spacing grid(c.minDistance / u, order.size());
+    for (size_t i = 0; i < order.size() && spots.size() < c.limit; i++)
+      if (grid.add(order[i].spot.p))
+        spots.push_back(order[i].spot);
+    result.crowded = double(spots.size()) < .8 * std::min(result.wanted, double(c.limit)) &&
+                     result.wanted > 20;
+  } else
+    for (size_t i = 0; i < order.size() && spots.size() < c.limit; i++)
+      spots.push_back(order[i].spot);
   return spots;
 }
 // One plant per cell of a rotated grid seen from above, on the highest hit.
@@ -243,9 +344,10 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
                                       Result &result) {
   if (tris.empty() || !(g.dx >= .001 && g.dy >= .001))
     return {};
-  const double turn = g.angle * pi / 180, cs = std::cos(turn),
+  const double turn = g.angle * pi / 180 + c.frame.yaw(), cs = std::cos(turn),
                sn = std::sin(turn), u = c.metersPerUnit;
   auto rot = [&](Vec v) {
+    v.x -= c.frame.origin.x, v.y -= c.frame.origin.y;
     return Vec{(cs * v.x + sn * v.y) * u, (cs * v.y - sn * v.x) * u, v.z};
   };
   Vec lo = rot(tris[0].a), hi = lo;
@@ -262,8 +364,12 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
     if (slopes.ok(n, l))
       result.area += .5 * l * u * u;
   }
-  const double nx = std::ceil((hi.x - lo.x) / g.dx - 1e-9),
-               ny = std::ceil((hi.y - lo.y) / g.dy - 1e-9);
+  // Cells are counted from the pivot of the surface, not from its border.
+  const double firstX = std::floor(lo.x / g.dx + 1e-6),
+               firstY = std::floor(lo.y / g.dy + 1e-6);
+  lo.x = firstX * g.dx, lo.y = firstY * g.dy;
+  const double nx = std::ceil((hi.x - lo.x) / g.dx - 1e-6),
+               ny = std::ceil((hi.y - lo.y) / g.dy - 1e-6);
   if (!(nx > 0 && ny > 0))
     return {};
   if (!(nx * ny <= 4000000)) {
@@ -271,10 +377,15 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
     return {};
   }
   const size_t cols = size_t(nx), rows = size_t(ny);
+  auto name = [&](size_t id) {
+    return cellHash(int64_t(firstX) + int64_t(id % cols),
+                    int64_t(firstY) + int64_t(id / cols), 99) & 0x1fffffff;
+  };
   auto cell = [&](size_t id) {
-    uint64_t k = key(c, id);
+    uint64_t k = key(c, name(id));
     size_t i = id % cols, j = id / cols;
-    double shift = g.kind == patStaggered ? (j % 2 ? .25 : -.25) : 0;
+    const bool odd = (int64_t(firstY) + int64_t(j)) & 1;
+    double shift = g.kind == patStaggered ? (odd ? .25 : -.25) : 0;
     return Vec{lo.x + (i + .5 + shift + (random01(k + 1) - .5) * g.jitter) * g.dx,
                lo.y + (j + .5 +
                        (random01(k + 2) - .5) * g.jitter *
@@ -326,8 +437,9 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
     if (!slopes.ok(n, l))
       continue;
     auto v = cell(id);
-    spots.push_back({{(cs * v.x - sn * v.y) / u, (sn * v.x + cs * v.y) / u,
-                      top[id]}, unit(n), turn, id});
+    spots.push_back({{(cs * v.x - sn * v.y) / u + c.frame.origin.x,
+                      (sn * v.x + cs * v.y) / u + c.frame.origin.y, top[id]},
+                     unit(n), turn, name(id)});
   }
   // A partial preview should cover the whole field.
   for (size_t i = spots.size(); i > 1; i--)

@@ -101,6 +101,7 @@ struct Mask { // white grows, black stays empty
   }
 };
 struct Filters {
+  Frame frame; // patches travel with the surface
   double metersPerUnit = 1;
   uint32_t seed = 42;
   std::vector<Loop> include, exclude;
@@ -145,10 +146,11 @@ struct Filters {
       }
     if (!painted)
       return false;
+    const Vec own = frame.local(s.p) * metersPerUnit;
     const uint64_t k = ((uint64_t(seed) << 32) | uint32_t(s.id * 8)) ^
                        0x6a09e667f3bcc908ULL;
     if (kind && size > 0 &&
-        random01(k) >= field(kind, x / size, y / size, seed))
+        random01(k) >= field(kind, own.x / size, own.y / size, seed))
       return false;
     if (useMask) {
       double w = maskHigh.x - maskLow.x, h = maskHigh.y - maskLow.y;
@@ -161,7 +163,7 @@ struct Filters {
     if (model < patches.size() && patches[model] > 0) {
       double size1 = patches[model];
       if (random01(k + 2) >=
-          std::clamp(3 * valueNoise(x / size1, y / size1,
+          std::clamp(3 * valueNoise(own.x / size1, own.y / size1,
                                     seed + (model + 1) * 17939) - .8, 0., 1.))
         return false;
     }
