@@ -46,8 +46,7 @@ int main(int argc, char **argv) {
   MSTR rollup;
   int x = 0, y = 0;
   auto *ui = desc.CreateQtWidget(*f, *f->pblock2, 0, rollup, x, y);
-  INode stranger; // 3ds Max may pass something else as the owner
-  ui->SetParamBlock(&stranger, f->pblock2);
+  // Like 3ds Max: nobody calls SetParamBlock after creating the panel.
   auto note = [&] { return ui->findChild<QLabel *>("note")->text(); };
   auto press = [&](const char *name) {
     for (auto *q : ui->findChildren<QPushButton *>())
@@ -344,10 +343,23 @@ int main(int argc, char **argv) {
   f->pblock2->SetValue(pPlace, 0, int(onSurface));
   ui->UpdateUI(0);
 
+  // A change from a script or an undo reaches the open panel by itself.
+  f->pblock2->SetValue(pStepX, 0, 7.f);
+  QElapsedTimer wait;
+  for (wait.start(); wait.elapsed() < 600;)
+    QApplication::processEvents();
+  bool shown = false;
+  for (auto *q : ui->findChildren<QDoubleSpinBox *>())
+    shown |= q->value() == 7;
+  CHECK(shown);
+  INode stranger; // a wrong owner is ignored: the block knows its own
+  ui->SetParamBlock(&stranger, f->pblock2);
+  CHECK(press("Grass") && f->pblock2->GetFloat(pDensity, 0) == 20);
   // Nobody to talk to: nothing may crash.
   {
     int a1 = 0, a2 = 0;
     auto *lost = desc.CreateQtWidget(*f, *f->pblock2, 0, rollup, a1, a2);
+    lost->SetParamBlock(nullptr, nullptr);
     for (auto *q : lost->findChildren<QAbstractButton *>())
       if (q->text() != "+ Plant")
         q->click();

@@ -276,6 +276,7 @@ class Forest final : public SimpleObject2 {
   Result data; // world space
   Box3 bounds; // local, of the whole scatter and not just the preview
   bool failed = false;
+  unsigned revision = 0; // grows with every change, for the panel
 
   INode *ownNode() {
     return GetCOREInterface7()->FindNodeFromBaseObject(this);
@@ -550,6 +551,7 @@ public:
   RefResult NotifyRefChanged(const Interval &when, RefTargetHandle target,
                              PartID &part, RefMessage message,
                              BOOL propagate) override {
+    revision++;
     if (message == REFMSG_CHANGE && target == pblock2) {
       int index = 0;
       const ParamID id = pblock2->LastNotifyParamID(index);
@@ -560,6 +562,7 @@ public:
     return SimpleObject2::NotifyRefChanged(when, target, part, message, propagate);
   }
   void BuildMesh(TimeValue t) override {
+    revision++;
     ivalid = FOREVER;
     data = {};
     failed = false;
@@ -819,6 +822,7 @@ public:
            (what == asSpline ? o->SuperClassID() == SHAPE_CLASS_ID
                              : o->CanConvertToType(triObjectClassID) != 0);
   }
+  unsigned changes() const { return revision; }
   PanelState state(TimeValue t) {
     UpdateMesh(t);
     PanelState s;
@@ -953,6 +957,7 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
   IParamBlock2 *block = nullptr;
   Panel *panel = nullptr;
   QString hint;
+  unsigned seen = 0;
   bool dragging = false, typing = false, busy = false, broken = false;
 
   struct NodeFilter final : PickNodeCallback {
@@ -1017,8 +1022,10 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
               s.pickHint = self->hint;
               self->panel->show(s);
             },
-            this, where))
+            this, where)) {
+      seen = forest->changes();
       return;
+    }
     broken = true; // never take the scene down because of the panel
     PanelState s;
     s.count = "Panel stopped";
@@ -1236,6 +1243,13 @@ public:
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(0, 0, 0, 0);
     v->addWidget(panel);
+    // Undo, scripts and edits of the scene also change the Forest.
+    auto *watch = new QTimer(this);
+    connect(watch, &QTimer::timeout, this, [this] {
+      if (forest && !dragging && !busy && !broken && forest->changes() != seen)
+        refresh();
+    });
+    watch->start(200);
   }
   ~Bridge() override {
     endDrag();
@@ -1266,10 +1280,13 @@ public:
   }
 };
 MaxSDK::QMaxParamBlockWidget *
-Descriptor::CreateQtWidget(ReferenceMaker &, IParamBlock2 &, const MapID,
+Descriptor::CreateQtWidget(ReferenceMaker &owner, IParamBlock2 &block, const MapID,
                            MSTR &rollup, int &, int &) {
   rollup = title;
-  return new Bridge;
+  auto *bridge = new Bridge;
+  // 3ds Max only calls SetParamBlock when the block changes later, not now.
+  bridge->SetParamBlock(&owner, &block);
+  return bridge;
 }
 } // namespace
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
