@@ -16,45 +16,62 @@ int main(int argc, char **argv) {
     int drag;
   };
   std::vector<Edit> edits;
-  int removed = -1, picks = 0;
-  const Preset *chosen = nullptr;
+  std::vector<std::pair<Param, double>> many;
+  std::vector<Param> picked, cleared;
+  int removed = -1, species = 0;
   PanelActions a;
   a.set = [&](Param p, int i, double v, int d) { edits.push_back({p, i, v, d}); };
-  a.preset = [&](const Preset &p) { chosen = &p; };
-  a.pickTerrain = [&] { picks++; };
-  a.pickModels = a.listModels = a.materials = [] {};
+  a.setMany = [&](auto v) { many = v; };
+  a.pick = [&](Param p) { picked.push_back(p); };
+  a.clear = [&](Param p) { cleared.push_back(p); };
+  a.listModels = a.materials = a.paint = [] {};
+  a.addPlant = [&](int k) { species = k; };
   a.removeModel = [&](int i) { removed = i; };
   Panel p(a);
   PanelState s;
-  s.count = "0";
+  s.values = {{pDensity, .05}, {pSpacing, 2.5}, {pMinScale, .8}, {pMaxScale, 1.2},
+              {pRotation, 360}, {pTilt, 3}, {pAlign, 0}, {pSlope, 45},
+              {pPreview, 100}, {pSeed, 42}, {pDisplay, dBoxes}, {pPattern, 0},
+              {pField, 0}, {pStepX, 2}, {pStepY, 2}, {pAngle, 0}, {pJitter, 0},
+              {pFieldSize, 5}, {pPlace, 0}, {pStep, 2}, {pSide, 0}, {pBrush, 2},
+              {pFar, 20}, {pMinSlope, 0}, {pUseHeight, 0}, {pLow, 0}, {pHigh, 100},
+              {pPaintOnly, 0}, {pInvert, 0}};
+  s.count = "0 plants";
   s.note = "Pick a surface and at least one model.";
   p.show(s);
   auto shot = [&](const char *name) {
     if (argc < 2)
       return;
     p.setFixedWidth(224);
-    p.adjustSize();
-    p.ensurePolished();
+    p.setVisible(true);
+    for (int i = 0; i < 3; i++) {
+      QApplication::processEvents();
+      p.adjustSize();
+    }
     QPixmap px(QSize(p.width() * 2, p.height() * 2));
     px.setDevicePixelRatio(2);
     p.render(&px);
     px.save(QString(argv[1]) + "/" + name);
   };
+  auto press = [&](const QString &text) {
+    for (auto *b : p.findChildren<QAbstractButton *>())
+      if (b->text() == text || b->text().endsWith("  " + text) ||
+          b->toolTip().startsWith(text + "\n"))
+        return b->click(), true;
+    return false;
+  };
   shot("empty.png");
   CHECK(edits.empty());
   s.terrain = "Terrain_Hill_01";
-  s.models = {{"Pine_A", 60}, {"Pine_B", 30}, {"Birch_Young_LongName_v003", 10}};
-  s.count = "12,480 plants";
+  s.models = {{"Pine_A", 60}, {"Birch (built-in)", 30}, {"Rock_Mossy_LongName_v003", 10}};
+  s.count = "1,240 plants";
   s.note.clear();
   p.show(s);
   CHECK(edits.empty()); // showing values is never an edit
   shot("ready.png");
-  s.note = "No room for more plants: lower Spacing or Density.";
-  p.show(s);
-  shot("note.png");
-  auto sliders = p.findChildren<QSlider *>();
-  auto boxes = p.findChildren<QDoubleSpinBox *>();
-  for (auto *b : boxes) { // typed value is sent once and exactly
+
+  // Every typed value is sent once, exactly and for the right model.
+  for (auto *b : p.findChildren<QDoubleSpinBox *>()) {
     edits.clear();
     double v = b->value() == 2 ? 3 : 2;
     b->setValue(v);
@@ -62,7 +79,7 @@ int main(int argc, char **argv) {
   }
   p.show(s);
   edits.clear();
-  auto *first = sliders[0];
+  auto *first = p.findChildren<QSlider *>()[0];
   first->setSliderDown(true);
   first->setValue(20);
   first->setSliderDown(false);
@@ -71,20 +88,73 @@ int main(int argc, char **argv) {
   edits.clear();
   QWheelEvent wheel({5, 5}, {5, 5}, {}, {0, 120}, Qt::NoButton, Qt::NoModifier,
                     Qt::NoScrollPhase, false);
-  for (auto *x : sliders)
+  for (auto *x : p.findChildren<QSlider *>())
     QApplication::sendEvent(x, &wheel);
-  for (auto *x : boxes)
+  for (auto *x : p.findChildren<QDoubleSpinBox *>())
     QApplication::sendEvent(x, &wheel);
   CHECK(edits.empty());
-  p.findChildren<QToolButton *>()[1]->click();
-  CHECK(removed == 1);
-  for (auto *b : p.findChildren<QPushButton *>()) {
-    if (b->text() == "Grass")
+
+  // Presets and patterns.
+  CHECK(press("Grass") && many.size() == 7 && many[0].second == 20);
+  CHECK(press("Hex"));
+  std::map<Param, double> set(many.begin(), many.end());
+  CHECK(int(set[pPattern]) == patStaggered && set[pRotation] == 0 && set[pStepX] == 2);
+  for (auto &[k, v] : set)
+    s.values[k] = v;
+  p.show(s);
+  auto tile = [&](const char *name) {
+    for (auto *b : p.findChildren<QToolButton *>("tile"))
+      if (b->text() == name)
+        return b->isChecked();
+    return false;
+  };
+  CHECK(tile("Hex") && !tile("Stagger"));
+  CHECK(press("Voronoi"));
+  set = {many.begin(), many.end()};
+  CHECK(set[pPattern] == 0 && int(set[pField]) == fVoronoi && set[pRotation] == 360);
+  for (auto &[k, v] : set)
+    s.values[k] = v;
+
+  // Model rows.
+  CHECK(press("Pine_A"));
+  edits.clear();
+  auto tools = p.findChildren<QToolButton *>();
+  for (auto *b : tools)
+    if (b->toolTip().startsWith("Turn this model")) {
       b->click();
-    if (b->toolTip().startsWith(s.terrain)) // the text may be shortened
+      break;
+    }
+  CHECK(edits.size() == 1 && edits[0].id == pMutes && edits[0].value == 1);
+  for (auto *b : tools)
+    if (b->toolTip() == "Remove this model")
       b->click();
-  }
-  CHECK(chosen == &presets[1]);
-  CHECK(picks == 1);
+  CHECK(removed == 2);
+  for (auto *m : p.findChildren<QMenu *>())
+    m->actions().last()->trigger();
+  CHECK(species == speciesCount);
+
+  // Everything open.
+  s.models[1].muted = true;
+  s.includes = 2;
+  s.image = "density_map.png";
+  s.camera = "Cam_Shot_010";
+  s.strokes = 34;
+  Filters f;
+  f.kind = fVoronoi, f.size = 12;
+  Config c;
+  c.density = .15;
+  c.weights = {60, 0, 10};
+  auto r = generate({{{0, 0, 0}, {120, 0, 0}, {120, 60, 0}},
+                     {{0, 0, 0}, {120, 60, 0}, {0, 60, 0}}}, c, {}, f);
+  s.bounds = {0, 0, 120, 60};
+  for (auto &i : r.items)
+    s.dots.push_back({{i.m[9], i.m[10]}, int(i.model)});
+  p.show(s);
+  for (auto *name : {"Pattern", "Areas && paint", "Advanced"})
+    CHECK(press(name));
+  CHECK(tile("Voronoi"));
+  shot("open.png");
+  CHECK(press("Path") && edits.back().id == pPlace && edits.back().value == 1);
+  CHECK(press("2 splines") && picked.back() == pInclude);
   std::cout << "PASS panel\n";
 }

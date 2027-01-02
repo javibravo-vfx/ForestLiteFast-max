@@ -1,4 +1,5 @@
-#include "forest.hpp"
+#include "filters.hpp"
+#include "plants.hpp"
 #include <chrono>
 #include <iostream>
 #include <string>
@@ -116,7 +117,104 @@ void run() {
   c.density = 1;
   for (auto &i : generate(field, c).items)
     CHECK(std::abs(i.m[1]) < 1e-6 && i.m[0] > 0);
-  std::cout << "PASS distribution, spacing, slope, orientation, units, threads\n";
+
+  // Patterns: exact counts, regular steps, top surface only, any unit.
+  c = Config{};
+  Pattern g{patGrid, 2, 4, 0, 0};
+  auto grid = generate(field, c, g);
+  CHECK(grid.items.size() == 50 * 25 && closest(grid) > 1.999);
+  auto roof = field;
+  for (auto t : quad(50, {0, 0, 9}))
+    roof.push_back(t);
+  int onRoof = 0;
+  for (auto &i : generate(roof, c, g).items)
+    onRoof += i.position().z > 8;
+  CHECK(generate(roof, c, g).items.size() == 1250 && onRoof == 25 * 12 + 25);
+  c.metersPerUnit = .01;
+  CHECK(generate(quad(10000), c, g).items.size() == 1250);
+  c.metersPerUnit = 1;
+  c.rotation = 0;
+  g.angle = 30;
+  for (auto &i : generate(field, c, g).items)
+    CHECK(std::abs(std::atan2(i.m[1], i.m[0]) * 180 / pi - 30) < .01);
+  g = {patStaggered, 2, 2 * .8660254, 0, 0}; // hexagonal: all neighbours equal
+  CHECK(closest(generate(field, c, g)) > 1.999);
+  g.dx = g.dy = .002;
+  CHECK(generate(field, c, g).tooFine);
+
+  // Filters remove plants but never move the ones that stay.
+  c = Config{};
+  c.density = 1, c.minDistance = .4;
+  auto base = generate(field, c);
+  auto subset = [&](const Result &r) {
+    size_t j = 0;
+    for (auto &i : r.items) {
+      while (j < base.items.size() && !(base.items[j] == i))
+        j++;
+      if (j == base.items.size())
+        return false;
+    }
+    return true;
+  };
+  Loop outer{{10, 10}, {60, 10}, {60, 60}, {10, 60}},
+      hole{{20, 20}, {50, 20}, {50, 50}, {20, 50}};
+  Filters f;
+  f.include = {outer, hole}, f.useInclude = true;
+  auto ring = generate(field, c, {}, f);
+  CHECK(subset(ring) && std::abs(double(ring.items.size()) - 1600) < 160);
+  for (auto &i : ring.items)
+    CHECK(inside({outer}, i.m[9], i.m[10]) && !inside({hole}, i.m[9], i.m[10]));
+  f = Filters{};
+  f.exclude = {outer};
+  CHECK(std::abs(double(generate(field, c, {}, f).items.size()) - 7500) < 200);
+  f = Filters{};
+  f.paintedOnly = true;
+  CHECK(generate(field, c, {}, f).items.empty());
+  f.paint(parsePaint(L"50000 50000 10000 50000 50000 -5000 "));
+  auto painted = generate(field, c, {}, f);
+  CHECK(painted.items.size() > 180 && painted.items.size() < 290);
+  for (auto &i : painted.items) {
+    double d = std::hypot(i.m[9] - 50, i.m[10] - 50);
+    CHECK(d > 4.999 && d < 10.001);
+  }
+  for (int kind = fNoise; kind <= fClumps; kind++) {
+    f = Filters{};
+    f.kind = kind;
+    auto r = generate(field, c, {}, f);
+    CHECK(subset(r) && r.items.size() > 1000 && r.items.size() < 9000);
+  }
+  f = Filters{};
+  f.useMask = true;
+  f.maskHigh = {100, 100, 0};
+  CHECK(generate(field, c, {}, f).items.empty()); // missing image
+  f.mask = {2, 2, {255, 0, 0, 0}};                // white top left
+  for (auto &i : generate(field, c, {}, f).items)
+    CHECK(i.m[9] <= 50 && i.m[10] >= 50);
+  f.invert = true;
+  CHECK(std::abs(double(generate(field, c, {}, f).items.size()) - 7500) < 200);
+
+  // Guides.
+  std::vector<Guide> path;
+  alongPath(path, {{0, 0, 0}, {10, 0, 0}, {10, 10, 0}}, false, 2, 1, 1000);
+  CHECK(path.size() == 11 && std::abs(path[0].position.y - 1) < 1e-9 &&
+        std::abs(path[10].position.x - 9) < 1e-9);
+  c.rotation = 0;
+  CHECK(generateGuided(path, c).items.size() == 11);
+
+  // Built-in plants: sound meshes of the right height.
+  for (int kind = 1; kind <= speciesCount; kind++)
+    for (bool reduced : {false, true}) {
+      auto p = grow(kind, 1, reduced);
+      double top = 0;
+      for (auto v : p.vertices)
+        top = std::max(top, v.z);
+      CHECK(top > library[kind].height * .7 && top < library[kind].height * 1.01);
+      for (auto t : p.faces)
+        CHECK(std::max({t.a, t.b, t.c}) < int(p.vertices.size()) &&
+              std::min({t.a, t.b, t.c}) >= 0 && t.id < plantMaterials);
+      CHECK(!reduced || p.faces.size() * 2 < grow(kind, 1, false).faces.size());
+    }
+  std::cout << "PASS scatter, spacing, slope, patterns, filters, guides, plants\n";
 }
 int main() {
   try {

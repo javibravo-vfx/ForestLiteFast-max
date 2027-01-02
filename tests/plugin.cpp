@@ -6,6 +6,12 @@
     std::cerr << "line " << __LINE__ << ": " #x "\n";                          \
     return 1;                                                                  \
   }
+QAbstractButton *byTip(QWidget *w, const char *tip) {
+  for (auto *q : w->findChildren<QAbstractButton *>())
+    if (q->toolTip().startsWith(tip))
+      return q;
+  return nullptr;
+}
 bool near(Point3 a, Point3 b, float e) { return Length(a - b) < e; }
 int main(int argc, char **argv) {
   QApplication app(argc, argv);
@@ -44,7 +50,7 @@ int main(int argc, char **argv) {
   auto note = [&] { return ui->findChild<QLabel *>("note")->text(); };
   auto press = [&](const char *name) {
     for (auto *q : ui->findChildren<QPushButton *>())
-      if (q->text() == name)
+      if (q->text() == name || q->text().endsWith(QString("  ") + name))
         return q->click(), true;
     return false;
   };
@@ -61,7 +67,7 @@ int main(int argc, char **argv) {
   core.ClearPickMode();
   CHECK(note() == "Add at least one model.");
   core.list.n = {&a, &b, &a};
-  CHECK(press("+ From list"));
+  CHECK(press("+ List"));
   CHECK(f->pblock2->Count(pModels) == 2 && f->pblock2->Count(pWeights) == 2);
   CHECK(f->NumberOfRenderMeshes() == 500 && theHold.depth == 0);
   CHECK(ui->findChild<QLabel *>("count")->text() == "500 plants");
@@ -139,7 +145,12 @@ int main(int argc, char **argv) {
 
   // One drag, one undo step.
   int undo = theHold.accepted;
-  auto *s = ui->findChildren<QSlider *>()[0];
+  QSlider *s = nullptr;
+  for (auto *q : ui->findChildren<QSlider *>())
+    if (q->toolTip().startsWith("How much")) {
+      s = q;
+      break;
+    }
   s->setSliderDown(true);
   for (int i = 10; i < 20; i++)
     s->setValue(i);
@@ -149,8 +160,14 @@ int main(int argc, char **argv) {
 
   // A material chosen by the artist is kept until Update materials.
   self.mtl = &stone;
-  ui->findChildren<QToolButton *>()[0]->click();
-  CHECK(f->pblock2->Count(pModels) == 1 && self.mtl == &stone);
+  for (auto *q : ui->findChildren<QToolButton *>())
+    if (q->toolTip() == "Remove this model") {
+      q->click();
+      break;
+    }
+  CHECK(self.mtl == &stone);
+  for (Param id : {pModels, pWeights, pKinds, pSizes, pPatches, pMutes})
+    CHECK(f->pblock2->Count(id) == 1);
   CHECK(press("Update materials") && self.mtl != &stone);
   f->UpdateMesh(0);
   CHECK(f->GetMultipleRenderMesh(0, &self, v, del, 0)->faces[0].id == 0);
@@ -158,7 +175,7 @@ int main(int argc, char **argv) {
   f->pblock2->nt[pModels][0] = nullptr;
   f->pblock2->ping(pModels);
   ui->UpdateUI(0);
-  CHECK(note() == "Add at least one model.");
+  CHECK(note().startsWith("Every model"));
   f->pblock2->nt[pModels][0] = &b;
   f->pblock2->ping(pModels);
   f->pblock2->SetValue(pDensity, 0, 900.f);
@@ -169,6 +186,141 @@ int main(int argc, char **argv) {
   f->pblock2->SetValue(pSpacing, 0, 5.f);
   ui->UpdateUI(0);
   CHECK(note().startsWith("No room"));
+  // Areas: two splines, one open and ignored. Plants stay inside.
+  ShapeObject ring, open;
+  ring.s.numLines = 1, ring.s.lines.resize(1);
+  ring.s.lines[0] = {{{{0, 0, 0}}, {{3000, 0, 0}}, {{3000, 3000, 0}}, {{0, 3000, 0}}}, 4, true};
+  open.s = ring.s, open.s.lines[0].closed = false;
+  INode area, loose;
+  area.obj = &ring, loose.obj = &open;
+  area.tm.SetTrans({2000, 2000, 0});
+  const int all = f->NumberOfRenderMeshes();
+  byTip(ui, "Plants grow only inside")->click();
+  CHECK(core.mode);
+  view.hit = &g;
+  CHECK(!core.mode->Pick(&core, &view) && f->pblock2->Count(pInclude) == 0);
+  view.hit = &area;
+  core.mode->Pick(&core, &view);
+  core.mode->Pick(&core, &view); // twice is once
+  core.ClearPickMode();
+  CHECK(f->pblock2->Count(pInclude) == 1);
+  const int in = f->NumberOfRenderMeshes();
+  CHECK(in > all / 20 && in < all / 6);
+  for (int i = 0; i < in; i++) {
+    f->GetMultipleRenderMeshTM(0, &self, v, i, tm, valid);
+    auto o = tm.GetTrans();
+    CHECK(o.x >= 1999 && o.x <= 5001 && o.y >= 1999 && o.y <= 5001);
+  }
+  INode *extra = &loose;
+  f->pblock2->Append(pExclude, 1, &extra);
+  f->pblock2->SetValue(pSpacing, 0, 0.f);
+  ui->UpdateUI(0);
+  CHECK(note().startsWith("An area is not") && f->openSplines == 1);
+  f->pblock2->Delete(pExclude, 0, 1);
+  f->pblock2->Delete(pInclude, 0, 1);
+
+  // Image: bottom half black.
+  QImage image(8, 8, QImage::Format_Grayscale8);
+  image.fill(255);
+  for (int y = 4; y < 8; y++)
+    for (int x = 0; x < 8; x++)
+      image.setPixel(x, y, qRgb(0, 0, 0));
+  const QString file = QDir::tempPath() + "/flf_mask.png";
+  image.save(file);
+  f->pblock2->SetValue(pImage, 0, file.toStdWString().c_str());
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() > 4000);
+  for (int i = 0; i < f->NumberOfRenderMeshes(); i++) {
+    f->GetMultipleRenderMeshTM(0, &self, v, i, tm, valid);
+    CHECK(tm.GetTrans().y >= 4999);
+  }
+  f->pblock2->SetValue(pImage, 0, L"missing.png");
+  ui->UpdateUI(0);
+  CHECK(note().startsWith("The density image"));
+  f->pblock2->SetValue(pImage, 0, L"");
+
+  // Painting, pattern, sizes and mutes.
+  f->pblock2->SetValue(pPaintOnly, 0, 1);
+  f->pblock2->SetValue(pStrokes, 0, L"50000 50000 10000 ");
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() > 200 && f->NumberOfRenderMeshes() < 420);
+  ui->UpdateUI(0);
+  CHECK(press("Paint (1)") && scripts == 1 && press("Clear paint"));
+  CHECK(f->NumberOfRenderMeshes() == 0);
+  f->pblock2->SetValue(pPaintOnly, 0, 0);
+  CHECK(press("Pattern"));
+  for (auto *q : ui->findChildren<QToolButton *>("tile"))
+    if (q->text() == "Rows")
+      q->click();
+  CHECK(f->NumberOfRenderMeshes() == 33 * 20);
+  f->pblock2->SetValue(pSizes, 0, 3.f, 0);
+  f->pblock2->SetValue(pMinScale, 0, 1.f);
+  f->pblock2->SetValue(pMaxScale, 0, 1.f);
+  f->UpdateMesh(0);
+  f->GetMultipleRenderMeshTM(0, &self, v, 0, tm, valid);
+  CHECK(std::abs(Length(tm.r[0]) - 3) < .001);
+  f->pblock2->SetValue(pMutes, 0, 1, 0);
+  ui->UpdateUI(0);
+  CHECK(f->NumberOfRenderMeshes() == 0 && note().startsWith("Every model"));
+  f->pblock2->SetValue(pMutes, 0, 0, 0);
+
+  // Built-in plants: own materials, simpler far from the camera.
+  for (auto *q : ui->findChildren<QAction *>())
+    if (q->text() == "Oak")
+      q->trigger();
+  CHECK(f->pblock2->Count(pModels) == 2 && f->sources.size() == 5);
+  CHECK(self.mtl->subs.size() == 1 + plantMaterials);
+  Mtl *edited = self.mtl->subs[3];
+  for (auto *q : ui->findChildren<QAction *>())
+    if (q->text() == "Birch")
+      q->trigger();
+  CHECK(self.mtl->subs.size() == 1 + 2 * plantMaterials && self.mtl->subs[3] == edited &&
+        self.mtl->subs[3 + plantMaterials] == edited);
+  INode eye;
+  eye.tm.SetTrans({500, 0, 70});
+  f->pblock2->SetValue(pCamera, 0, &eye);
+  f->pblock2->SetValue(pFar, 0, 50.f);
+  f->UpdateMesh(0);
+  int near1 = 0, far1 = 0;
+  for (auto &i : f->data.items) {
+    auto &q = *f->sources[i.model];
+    if (!q.entry)
+      continue;
+    bool away = length(i.position() - Vec{500, 0, 70}) > 5000;
+    CHECK((q.far < 0) == away);
+    (away ? far1 : near1)++;
+    for (auto &face : q.mesh.faces)
+      CHECK(face.id >= 1 && face.id < self.mtl->subs.size());
+  }
+  CHECK(near1 > 20 && far1 > 100);
+  CHECK(std::abs(f->sources[1]->box.pmax.z - 1200) < 2); // a 12 m oak in cm
+
+  // Guides.
+  CHECK(press("Path"));
+  CHECK(note().startsWith("Pick a Guide") && f->NumberOfRenderMeshes() == 0);
+  f->pblock2->SetValue(pGuide, 0, &loose);
+  f->pblock2->SetValue(pStep, 0, 10.f);
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() == 10);
+  INode helper, k1, k2;
+  Object dummy;
+  helper.obj = &dummy, helper.kids = {&k1, &k2};
+  f->pblock2->SetValue(pGuide, 0, &helper);
+  f->pblock2->SetValue(pPlace, 0, int(onObjects));
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() == 2);
+  builds = f->builds;
+  f->UpdateMesh(1); // helpers may be animated
+  CHECK(f->builds == builds + 1);
+  IParticleObjectExt pf;
+  pf.p = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
+  flow = &pf;
+  f->pblock2->SetValue(pPlace, 0, int(onParticles));
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() == 3);
+  f->pblock2->SetValue(pPlace, 0, int(onSurface));
+  ui->UpdateUI(0);
+
   // Closing the panel in the middle of a pick.
   press("+ Pick");
   CHECK(core.mode);
