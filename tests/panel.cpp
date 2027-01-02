@@ -31,10 +31,15 @@ int main(int argc, char **argv) {
   a.setMany = [&](auto v) { many = v; };
   a.pick = [&](Param p) { picked.push_back(p); };
   a.clear = [&](Param p) { cleared.push_back(p); };
-  a.listModels = a.materials = a.paint = [] {};
+  a.listModels = a.materials = [] {};
+  int brush = -9, brushModel = -9;
+  const Mix *mixed = nullptr;
+  a.brush = [&](int t, int m) { brush = t, brushModel = m; };
+  a.clearPaint = [](bool) {};
+  a.mix = [&](const Mix &m) { mixed = &m; };
   a.addPlant = [&](int k) { species = k; };
   a.removeModel = [&](int i) { removed = i; };
-  Panel p(a, nullptr, "0.8.3");
+  Panel p(a, nullptr, "0.9.0");
   PanelState s;
   s.values = {{pDensity, .05}, {pSpacing, 2.5}, {pMinScale, .8}, {pMaxScale, 1.2},
               {pRotation, 360}, {pTilt, 3}, {pAlign, 0}, {pSlope, 45},
@@ -42,7 +47,8 @@ int main(int argc, char **argv) {
               {pField, 0}, {pStepX, 2}, {pStepY, 2}, {pAngle, 0}, {pJitter, 0},
               {pFieldSize, 5}, {pPlace, 0}, {pStep, 2}, {pSide, 0}, {pBrush, 2},
               {pFar, 20}, {pMinSlope, 0}, {pUseHeight, 0}, {pLow, 0}, {pHigh, 100},
-              {pPaintOnly, 0}, {pInvert, 0}};
+              {pHandOnly, 0}, {pPaintGap, 2}, {pStick, 1}, {pBase, 0}, {pFollow, 0},
+              {pBladeWidth, 0}, {pBend, 1}, {pDry, -1}, {pInvert, 0}};
   s.count = "0 plants";
   s.note = "Pick a surface and at least one model.";
   p.show(s);
@@ -70,7 +76,7 @@ int main(int argc, char **argv) {
   shot("empty.png");
   CHECK(edits.empty());
   s.terrain = "Terrain_Hill_01";
-  s.models = {{"Pine_A", 60}, {"Birch (built-in)", 30}, {"Rock_Mossy_LongName_v003", 10}};
+  s.models = {{"Pine_A", 60}, {"Birch", 30}, {"Rock_Mossy_LongName_v003", 10}};
   s.count = "1,240 plants";
   s.note.clear();
   p.show(s);
@@ -80,6 +86,8 @@ int main(int argc, char **argv) {
   // Every typed value is sent once, exactly and for the right model.
   for (auto *b : p.findChildren<QDoubleSpinBox *>()) {
     edits.clear();
+    if (b->specialValueText() == "auto" && b->value() == b->minimum())
+      CHECK(b->text() == "auto");
     double v = b->value() == 2 ? 3 : 2;
     b->setValue(v);
     CHECK(edits.size() == 1 && edits[0].value == v && edits[0].drag == 0);
@@ -188,11 +196,13 @@ int main(int argc, char **argv) {
     s.values[k] = v;
 
   // Model rows.
-  CHECK(press("Pine_A"));
+  for (auto *b : p.findChildren<QPushButton *>("entry"))
+    if (b->toolTip().startsWith("Pine_A"))
+      b->click();
   edits.clear();
   auto tools = p.findChildren<QToolButton *>();
   for (auto *b : tools)
-    if (b->toolTip().startsWith("Turn this model")) {
+    if (b->toolTip().startsWith("Use this model")) {
       b->click();
       break;
     }
@@ -201,16 +211,29 @@ int main(int argc, char **argv) {
     if (b->toolTip() == "Remove this model")
       b->click();
   CHECK(removed == 2);
-  for (auto *m : p.findChildren<QMenu *>())
-    m->actions().last()->trigger();
+  for (auto *b : tools)
+    if (b->toolTip().startsWith("Add Birch"))
+      b->click();
   CHECK(species == speciesCount);
+  CHECK(press("Jungle") && mixed == &mixes[1]);
+  CHECK(press("Erase") && brush == tErase);
+  s.tool = tErase;
+  p.show(s);
+  CHECK(press("Erase") && brush == tNone); // again = stop
+  auto *combo = p.findChild<QComboBox *>();
+  CHECK(combo->count() == 4);
+  combo->setCurrentIndex(3);
+  CHECK(press("Add") && brush == tAdd && brushModel == 2);
+  s.tool = tNone;
 
   // Everything open.
   s.models[1].muted = true;
   s.includes = 2;
   s.image = "density_map.png";
   s.camera = "Cam_Shot_010";
-  s.strokes = 34;
+  s.painted = 34, s.erased = 12;
+  s.tool = tAdd;
+  s.models[0].grass = true;
   Filters f;
   f.kind = fVoronoi, f.size = 12;
   Config c;
@@ -222,7 +245,7 @@ int main(int argc, char **argv) {
   for (auto &i : r.items)
     s.dots.push_back({{i.m[9], i.m[10]}, int(i.model)});
   p.show(s);
-  for (auto *name : {"Pattern", "Areas && paint", "Advanced"})
+  for (auto *name : {"Pattern", "Areas", "Animation", "Advanced", "About"})
     CHECK(press(name));
   CHECK(tile("Voronoi"));
   shot("open.png");

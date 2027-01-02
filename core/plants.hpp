@@ -149,9 +149,26 @@ inline Plant tree(int type, uint32_t seed, bool reduced, double height) {
   return m;
 }
 // Two variants per species; reduced = fewer faces for far plants.
-inline Plant grow(int species, int variant, bool reduced) {
+struct Blades {
+  double width = 0; // metres, 0 = automatic
+  double bend = 1;
+  double dry = -1; // 0..1, negative = automatic
+};
+inline Plant grow(int species, int variant, bool reduced, const Blades &b = {}) {
   uint32_t seed = 42 + 7919 * variant + species * 12347;
   return isTree(species) ? tree(species, seed, reduced, 0)
-                         : grass(species, seed, reduced, 0, 0, 1, -1);
+                         : grass(species, seed, reduced, 0, b.width, b.bend, b.dry);
 }
+// Ready mixes: two plants, 3 to 1, with a density and patches that suit them.
+struct Mix {
+  const char *name, *about;
+  int plants[2];
+  double heights[2]; // metres
+  double density, spacing, patch, dry;
+};
+inline constexpr Mix mixes[] = {
+    {"Forest", "Pine and oak", {9, 10}, {16, 9}, .055, 2.4, 19, -1},
+    {"Jungle", "Oak and birch, dense", {10, 11}, {24, 12}, .19, 1.25, 11, -1},
+    {"Arid", "Dry grass in patches", {6, 7}, {.52, .28}, 18, .12, 8, .84},
+};
 } // namespace flf

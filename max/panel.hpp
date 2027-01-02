@@ -5,6 +5,7 @@
 #include "filters.hpp"
 #include "params.hpp"
 #include "plants.hpp"
+#include "logo.inl"
 #include <QtWidgets>
 #include <cmath>
 #include <functional>
@@ -22,12 +23,13 @@ inline void readScale() {
 struct PanelState {
   struct Model {
     QString name;
-    double weight = 50, size = 1, patch = 0;
-    bool muted = false;
+    double weight = 50, patch = 0, height = 0, least = 0, most = 0;
+    bool muted = false, grass = false;
   };
   QString terrain, guide, camera, image;
   std::vector<Model> models;
-  int includes = 0, excludes = 0, strokes = 0;
+  int includes = 0, excludes = 0, painted = 0, erased = 0;
+  int tool = tNone; // brush in use
   std::map<Param, double> values; // every plain number
   QString count, note;            // note = something the user should know
   QString pickHint;               // set while a pick is running
@@ -38,9 +40,12 @@ struct PanelActions {
   // drag: 0 = single edit, 1 = drag starts, 2 = dragging, 3 = drag ends
   std::function<void(Param, int index, double value, int drag)> set;
   std::function<void(std::vector<std::pair<Param, double>>)> setMany;
-  std::function<void(Param)> pick, clear; // nodes, image and paint
-  std::function<void()> listModels, materials, paint;
+  std::function<void(Param)> pick, clear; // nodes and image
+  std::function<void()> listModels, materials;
+  std::function<void(int tool, int model)> brush; // model -1 = mix of all
+  std::function<void(bool erased)> clearPaint;
   std::function<void(int species)> addPlant;
+  std::function<void(const Mix &)> mix;
   std::function<void(int)> removeModel;
   std::function<void(bool)> typing; // a text field has the keyboard
   std::function<void()> resized;    // a section was folded or unfolded
@@ -54,12 +59,14 @@ inline const char *panelStyle = R"(
 #flf {background:#383838;}
 #flf QWidget {color:#d0d0d0; font-size:11px; font-weight:400;}
 #flf QFrame#card {background:#2e2e2e; border:1px solid #444; border-radius:4px;}
+#flf QFrame#model {background:#353535; border:1px solid #4a4a4a; border-radius:4px;}
+#flf QFrame#line {background:#444; border:0; max-height:1px;}
 #flf QLabel {background:transparent; border:0;}
 #flf QLabel#head {color:#4ec9c9; font-weight:600;}
 #flf QLabel#count {color:#b4f4f1; background:#213c40; border-radius:3px; padding:1px 5px;}
 #flf QLabel#note {color:#e0c060; background:#3a3420; border-radius:3px; padding:4px 6px;}
 #flf QLabel#dim {color:#8c8c8c;}
-#flf QPushButton {background:#3c3c3c; border:1px solid #505050; border-radius:3px; padding:0 2px; min-width:0; min-height:20px; max-height:20px;}
+#flf QPushButton {background:#3c3c3c; border:1px solid #505050; border-radius:3px; padding:0 2px; min-width:0; min-height:22px; max-height:22px;}
 #flf QPushButton:hover {border-color:#4ec9c9; color:#fff;}
 #flf QPushButton:checked {background:#213c40; border-color:#459fa4; color:#b4f4f1;}
 #flf QPushButton#main {background:#277d8a; border-color:#4ec9c9; color:#fff;}
@@ -69,7 +76,15 @@ inline const char *panelStyle = R"(
 #flf QPushButton#fold:hover {color:#b4f4f1;}
 #flf QPushButton#entry {background:transparent; border:0; text-align:left; padding:0; min-height:16px; max-height:16px;}
 #flf QPushButton#entry:hover {color:#fff;}
-#flf QToolButton#tile {background:#1f1f1f; border:1px solid #444; border-radius:3px; color:#b0b0b0; font-size:8px; padding:1px 0; min-height:36px; max-height:36px;}
+#flf QToolButton#trash {border:1px solid #505050; border-radius:3px; background:#3c3c3c;}
+#flf QToolButton#trash:hover {border-color:#e06060; background:#4a2c2c;}
+#flf QPushButton#link {background:transparent; border:0; color:#4ec9c9; text-align:left;}
+#flf QPushButton#link:hover {color:#b4f4f1;}
+#flf QLabel#title {color:#fff; font-size:13px; font-weight:600;}
+#flf QPushButton:disabled {color:#707070; border-color:#444;}
+#flf QComboBox {background:#1f1f1f; border:1px solid #444; border-radius:3px; padding:0 4px; min-height:20px; max-height:20px;}
+#flf QComboBox::drop-down {border:0; width:14px;}
+#flf QToolButton#tile {background:#1f1f1f; border:1px solid #444; border-radius:3px; color:#b0b0b0; font-size:9px; padding:2px 0; min-height:44px; max-height:44px;}
 #flf QToolButton#tile:hover {border-color:#4ec9c9; color:#fff;}
 #flf QToolButton#tile:checked {background:#213c40; border-color:#4ec9c9; color:#b4f4f1;}
 #flf QCheckBox {background:transparent; spacing:5px;}
@@ -98,6 +113,8 @@ public:
 // whole number selected on click, Enter to apply and Esc to go back.
 class NumberBox : public QDoubleSpinBox {
   QString number(QString text) const {
+    if (!specialValueText().isEmpty() && text == specialValueText())
+      return QString::number(minimum());
     if (!suffix().isEmpty() && text.endsWith(suffix()))
       text.chop(suffix().size());
     return text.trimmed().replace(',', '.');
@@ -128,6 +145,8 @@ public:
   }
   QValidator::State validate(QString &text, int &) const override {
     static const QRegularExpression partial("^-?\\d*\\.?\\d*$");
+    if (!specialValueText().isEmpty() && text == specialValueText())
+      return QValidator::Acceptable;
     const QString t = number(text);
     if (!partial.match(t).hasMatch())
       return QValidator::Invalid;
@@ -151,7 +170,9 @@ public:
   }
   void keyPressEvent(QKeyEvent *e) override {
     if (e->key() == Qt::Key_Escape) {
-      lineEdit()->setText(textFromValue(value()) + suffix());
+      lineEdit()->setText(value() == minimum() && !specialValueText().isEmpty()
+                              ? specialValueText()
+                              : textFromValue(value()) + suffix());
       lineEdit()->setModified(false);
       clearFocus();
     } else if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
@@ -197,6 +218,60 @@ public:
     }
   }
 };
+// Small line icons, drawn so they stay sharp at any scale.
+inline QIcon icon(const QString &what, QColor color = "#d0d0d0") {
+  QPixmap out1(QSize(16, 16) * 2 * uiScale);
+  out1.setDevicePixelRatio(2 * uiScale);
+  out1.fill(Qt::transparent);
+  QPainter p(&out1);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(QPen(color, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  if (what == "trash") {
+    p.drawLine(QPointF(3, 4.5), QPointF(13, 4.5));
+    p.drawPolyline(QPolygonF({{6, 4.5}, {6, 2.8}, {10, 2.8}, {10, 4.5}}));
+    p.drawPolyline(QPolygonF({{4.2, 4.5}, {4.9, 13.5}, {11.1, 13.5}, {11.8, 4.5}}));
+    p.drawLine(QPointF(6.8, 7), QPointF(6.9, 11));
+    p.drawLine(QPointF(9.2, 7), QPointF(9.1, 11));
+  } else if (what == "on" || what == "off") {
+    p.setBrush(what == "on" ? QBrush(color) : QBrush(Qt::NoBrush));
+    p.drawRoundedRect(QRectF(2.5, 2.5, 11, 11), 2.5, 2.5);
+    if (what == "on") {
+      p.setPen(QPen(QColor("#1f1f1f"), 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      p.drawPolyline(QPolygonF({{5, 8.2}, {7.2, 10.4}, {11, 5.8}}));
+    }
+  }
+  p.end();
+  out1.setDevicePixelRatio(2);
+  return QIcon(out1);
+}
+// A side view of the real plant.
+inline QPixmap plantPicture(int species) {
+  const QSize size(40, 30);
+  QPixmap out1(size * 2 * uiScale);
+  out1.setDevicePixelRatio(2 * uiScale);
+  out1.fill(Qt::transparent);
+  const Plant plant = grow(species, 0, isTree(species));
+  double top = 0, wide = 0;
+  for (auto v : plant.vertices)
+    top = std::max(top, v.z), wide = std::max(wide, std::abs(v.x));
+  const double k = std::min(28 / top, 19 / std::max(wide, 1e-9));
+  QPainter p(&out1);
+  p.setRenderHint(QPainter::Antialiasing);
+  static const QColor colors[] = {"#6fa84a", "#93c45e", "#d0b068",
+                                  "#8a6a4c", "#5b9a48", "#d8d4c8"};
+  for (auto &f : plant.faces) {
+    auto at = [&](int i) {
+      auto v = plant.vertices[size_t(i)];
+      return QPointF(20 + v.x * k, 29 - v.z * k);
+    };
+    p.setPen(QPen(colors[f.id % 6], isTree(species) ? .25 : .45));
+    p.setBrush(colors[f.id % 6]);
+    p.drawPolygon(QPolygonF({at(f.a), at(f.b), at(f.c)}));
+  }
+  p.end();
+  out1.setDevicePixelRatio(2);
+  return out1;
+}
 // Thumbnails come from the real scatter, not from drawings.
 inline QPixmap recipePicture(const Recipe &r, double ratio) {
   Config c;
@@ -209,7 +284,7 @@ inline QPixmap recipePicture(const Recipe &r, double ratio) {
   const double w = 12, h = 8;
   auto out = generate({{{0, 0, 0}, {w, 0, 0}, {w, h, 0}},
                        {{0, 0, 0}, {w, h, 0}, {0, h, 0}}}, c, g, f);
-  QPixmap out1(QSize(30, 20) * ratio * uiScale);
+  QPixmap out1(QSize(40, 27) * ratio * uiScale);
   out1.setDevicePixelRatio(ratio * uiScale);
   out1.fill(Qt::transparent);
   QPainter p(&out1);
@@ -217,7 +292,7 @@ inline QPixmap recipePicture(const Recipe &r, double ratio) {
   p.setPen(Qt::NoPen);
   p.setBrush(QColor("#4ec9c9"));
   for (auto &i : out.items)
-    p.drawEllipse(QPointF(i.m[9] * 30 / w, i.m[10] * 20 / h), .75, .75);
+    p.drawEllipse(QPointF(i.m[9] * 40 / w, i.m[10] * 27 / h), .85, .85);
   p.end();
   out1.setDevicePixelRatio(ratio);
   return out1;
@@ -248,6 +323,7 @@ class Panel : public QWidget {
     QWidget *holder;
     QPushButton *name;
     QToolButton *chip;
+    QString shown;
     QSlider *weight;
     QLabel *share;
     QWidget *details;
@@ -270,7 +346,10 @@ class Panel : public QWidget {
   NumberBox *seed;
   QButtonGroup *display, *place;
   TopView *view;
-  QPushButton *paintButton;
+  QPushButton *wipePlants, *wipeErased;
+  QButtonGroup *tools, *orient;
+  QComboBox *brushModel;
+  QWidget *brushRows, *grassRows, *motionRows;
   int opened = -1; // model showing its own settings
 
   static QLabel *label(const QString &text, const char *name = "") {
@@ -299,6 +378,22 @@ class Panel : public QWidget {
     f.setPixelSize(px(11));
     return QFontMetrics(f);
   }
+  static void rule(QVBoxLayout *v) {
+    auto *f = new QFrame;
+    f->setObjectName("line");
+    f->setFixedHeight(1);
+    v->addSpacing(px(2));
+    v->addWidget(f);
+    v->addSpacing(px(2));
+  }
+  static QVBoxLayout *group(QVBoxLayout *v, QWidget *&holder) {
+    holder = new QWidget;
+    auto *in = new QVBoxLayout(holder);
+    in->setContentsMargins(0, 0, 0, 0);
+    in->setSpacing(px(6));
+    v->addWidget(holder);
+    return in;
+  }
   static QHBoxLayout *line(QVBoxLayout *v, int spacing = 4) {
     auto *h = new QHBoxLayout;
     h->setSpacing(px(spacing));
@@ -309,12 +404,13 @@ class Panel : public QWidget {
     if (act.resized)
       QTimer::singleShot(0, this, [this] { act.resized(); });
   }
-  QVBoxLayout *card(QVBoxLayout *root, const QString &title, bool folds) {
+  QVBoxLayout *card(QVBoxLayout *root, const QString &title, bool folds,
+                    bool starts = false) {
     auto *f = new QFrame;
     f->setObjectName("card");
     auto *v = new QVBoxLayout(f);
-    v->setContentsMargins(px(6), px(5), px(6), px(6));
-    v->setSpacing(px(4));
+    v->setContentsMargins(px(8), px(7), px(8), px(9));
+    v->setSpacing(px(6));
     root->addWidget(f);
     if (!folds) {
       v->addWidget(label(title, "head"));
@@ -322,20 +418,21 @@ class Panel : public QWidget {
     }
     // Remembers what was open while 3ds Max runs.
     static std::map<QString, bool> open;
+    open.try_emplace(title, starts);
     auto *head = button(title, "Show or hide");
     head->setObjectName("fold");
     v->addWidget(head);
     auto *body = new QWidget;
     auto *inner = new QVBoxLayout(body);
     inner->setContentsMargins(0, 0, 0, 0);
-    inner->setSpacing(px(4));
+    inner->setSpacing(px(6));
     v->addWidget(body);
     auto apply = [head, body, title, v](bool on) {
       head->setText((on ? QString(QChar(0x25BE)) : QString(QChar(0x25B8))) +
                     "  " + title);
       body->setVisible(on);
-      v->setSpacing(on ? px(4) : 0);
-      v->setContentsMargins(px(6), px(5), px(6), px(on ? 6 : 5));
+      v->setSpacing(on ? px(6) : 0);
+      v->setContentsMargins(px(8), px(7), px(8), px(on ? 9 : 7));
     };
     apply(open[title]);
     connect(head, &QPushButton::clicked, this, [this, apply, title] {
@@ -359,7 +456,8 @@ class Panel : public QWidget {
   }
   void row(QVBoxLayout *v, Param id, const QString &name, const QString &tip,
            double lo, double hi, double curve, int decimals,
-           const QString &suffix, double most = 0, int index = 0) {
+           const QString &suffix, double most = 0, int index = 0,
+           const QString &special = {}) {
     Row r;
     r.lo = lo, r.hi = hi, r.curve = curve;
     r.holder = new QWidget;
@@ -371,11 +469,12 @@ class Panel : public QWidget {
     l->setFixedWidth(px(56));
     r.slider = new QSlider(Qt::Horizontal);
     r.slider->setRange(0, 1000);
-    r.slider->setMinimumWidth(px(40));
+    r.slider->setMinimumWidth(px(28));
     r.box = new NumberBox;
     r.box->setDecimals(decimals);
     r.box->setRange(lo, most > 0 ? most : hi);
     r.box->setSuffix(suffix);
+    r.box->setSpecialValueText(special); // shown at the minimum
     r.box->setFixedWidth(px(58));
     hookSpin(r.box);
     h->addWidget(l);
@@ -468,19 +567,16 @@ class Panel : public QWidget {
       entries[i].share->setText(
           QString("%1%").arg(sum ? std::lround(100 * weight(i) / sum) : 0));
   }
+  void showDetails(size_t i) {
+    const bool on = int(i) == opened;
+    entries[i].details->setVisible(on);
+    entries[i].name->setText(
+        metrics().elidedText(state.models[i].name, Qt::ElideMiddle, px(96)) + "  " +
+        QChar(on ? 0x25BE : 0x25B8));
+  }
   void updateChip(size_t i) {
-    QPixmap dot(QSize(20, 20) * uiScale);
-    dot.setDevicePixelRatio(2 * uiScale);
-    dot.fill(Qt::transparent);
-    QPainter p(&dot);
-    p.setRenderHint(QPainter::Antialiasing);
-    auto c = modelColor(int(i));
-    p.setPen(QPen(c, 1.2));
-    p.setBrush(state.models[i].muted ? QBrush(Qt::NoBrush) : QBrush(c));
-    p.drawEllipse(QRectF(1.5, 1.5, 7, 7));
-    p.end();
-    dot.setDevicePixelRatio(2);
-    entries[i].chip->setIcon(dot);
+    const bool on = !state.models[i].muted;
+    entries[i].chip->setIcon(icon(on ? "on" : "off", modelColor(int(i))));
   }
   void rebuildModels() {
     for (auto &e : entries) {
@@ -489,7 +585,8 @@ class Panel : public QWidget {
       e.holder->deleteLater();
     }
     for (auto it = rows.begin(); it != rows.end();)
-      it = it->first.first == pSizes || it->first.first == pPatches
+      it = it->first.first == pHeights || it->first.first == pOwnMin ||
+                   it->first.first == pOwnMax || it->first.first == pPatches
                ? rows.erase(it)
                : std::next(it);
     entries.clear();
@@ -498,19 +595,20 @@ class Panel : public QWidget {
     for (size_t i = 0; i < state.models.size(); i++) {
       Entry e;
       const int n = int(i);
-      e.holder = new QWidget;
+      e.holder = new QFrame;
+      e.holder->setObjectName("model");
       auto *v = new QVBoxLayout(e.holder);
-      v->setContentsMargins(0, 0, 0, 0);
-      v->setSpacing(px(0));
-      auto *h = line(v, 4);
-      e.chip = tool({}, "Turn this model on or off");
-      e.chip->setIconSize({px(10), px(10)});
-      e.chip->setFixedWidth(px(14));
-      e.name = button(metrics().elidedText(state.models[i].name,
-                                                      Qt::ElideMiddle, px(128)),
-                      state.models[i].name + "\nClick for its own settings");
+      v->setContentsMargins(px(6), px(5), px(6), px(6));
+      v->setSpacing(px(4));
+      auto *h = line(v, 5);
+      e.chip = tool({}, "Use this model or not");
+      e.chip->setIconSize({px(16), px(16)});
+      e.name = button({}, state.models[i].name + "\nClick for its height and scale");
       e.name->setObjectName("entry");
-      auto *x = tool(QString(QChar(0x00D7)), "Remove this model");
+      auto *x = tool({}, "Remove this model", "trash");
+      x->setIcon(icon("trash"));
+      x->setIconSize({px(14), px(14)});
+      x->setFixedSize(px(22), px(20));
       h->addWidget(e.chip);
       h->addWidget(e.name, 1);
       h->addWidget(x);
@@ -522,20 +620,27 @@ class Panel : public QWidget {
       e.share = label({}, "dim");
       e.share->setFixedWidth(px(30));
       e.share->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+      h->addWidget(label("Amount", "dim"));
       h->addWidget(e.weight, 1);
       h->addWidget(e.share);
       e.details = new QWidget;
       auto *d = new QVBoxLayout(e.details);
-      d->setContentsMargins(0, px(1), 0, px(4));
-      d->setSpacing(px(3));
-      row(d, pSizes, "Size", "Scale of this model only", .01, 5, 2, 2, "x", 1000, n);
+      d->setContentsMargins(0, px(2), 0, 0);
+      d->setSpacing(px(4));
+      row(d, pHeights, "Height", "Height of the model before the random scale. "
+                                 "auto = as it was modelled",
+          0, 40, 3, 2, " m", 10000, n, "auto");
+      row(d, pOwnMin, "Scale min", "Only for this model. Look = the range in Look",
+          0, 5, 2, 2, "x", 100, n, "Look");
+      row(d, pOwnMax, "Scale max", "Only for this model. Look = the range in Look",
+          0, 5, 2, 2, "x", 100, n, "Look");
       row(d, pPatches, "Patches",
           "Grows only in patches of this size. 0 = everywhere", 0, 50, 2, 1,
           " m", 1000, n);
-      e.details->setVisible(opened == n);
       v->addWidget(e.details);
       list->addWidget(e.holder);
       entries.push_back(e);
+      showDetails(i);
       updateChip(i);
       hookSlider(e.weight, [this, s = e.weight, n](int drag) {
         updateShares();
@@ -552,12 +657,34 @@ class Panel : public QWidget {
       connect(e.name, &QPushButton::clicked, this, [this, n] {
         opened = opened == n ? -1 : n;
         for (size_t k = 0; k < entries.size(); k++)
-          entries[k].details->setVisible(int(k) == opened);
+          showDetails(k);
         relayout();
       });
     }
     empty->setVisible(state.models.empty());
     relayout();
+  }
+  void showBrush() {
+    for (auto *b : tools->buttons())
+      b->setChecked(tools->id(b) == state.tool);
+    QStringList names{"All, by amount"};
+    for (auto &m : state.models)
+      names << m.name;
+    QStringList now;
+    for (int i = 0; i < brushModel->count(); i++)
+      now << brushModel->itemText(i);
+    if (now != names) {
+      const int old = std::min(brushModel->currentIndex(), int(names.size()) - 1);
+      brushModel->clear();
+      for (int i = 0; i < names.size(); i++)
+        i ? brushModel->addItem(icon("on", modelColor(i - 1)), names[i])
+          : brushModel->addItem(names[i]);
+      brushModel->setCurrentIndex(std::max(old, 0));
+    }
+    wipePlants->setText(QString("Clear %1 painted").arg(state.painted));
+    wipeErased->setText(QString("Undo %1 erased spots").arg(state.erased));
+    wipePlants->setEnabled(state.painted > 0);
+    wipeErased->setEnabled(state.erased > 0);
   }
   void setNote(const QString &text) {
     if (note->text() == text)
@@ -603,7 +730,7 @@ public:
     setStyleSheet(style);
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(px(4), px(5), px(4), px(5));
-    root->setSpacing(px(5));
+    root->setSpacing(px(7));
     auto *top = line(root);
     top->addWidget(count = label("...", "count"));
     top->addStretch();
@@ -615,29 +742,44 @@ public:
     count->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
 
     auto *v = card(root, "Models", false);
-    v->addWidget(empty = label("Add the plants to scatter.", "dim"));
+    v->addWidget(empty = label("Nothing here yet.\nAdd your own objects, or a ready plant below.", "dim"));
     v->addLayout(list = new QVBoxLayout);
-    list->setSpacing(px(3));
-    auto *h = line(v, 3);
-    h->addWidget(pickModel = button("+ Pick", "Click models in the viewport. "
-                                              "Right-click to finish"));
-    auto *byName = button("+ List", "Choose several scene objects by name");
-    auto *plants = button("+ Plant", "Built-in grass and trees, good for tests "
-                                     "and far backgrounds");
+    list->setSpacing(px(5));
+    rule(v);
+    v->addWidget(label("Add your own objects", "dim"));
+    auto *h = line(v, 5);
+    h->addWidget(pickModel = button("In viewport", "Click objects in the viewport. "
+                                                   "Right-click to finish"));
+    auto *byName = button("By name", "Choose several objects from a list");
     h->addWidget(byName);
-    h->addWidget(plants);
     connect(pickModel, &QPushButton::clicked, this, [this] { act.pick(pModels); });
     connect(byName, &QPushButton::clicked, this, [this] { act.listModels(); });
-    auto *menu = new QMenu(plants);
+
+    v = card(root, "Ready plants", true, true);
+    auto *shelf = new QGridLayout;
+    shelf->setSpacing(px(4));
+    v->addLayout(shelf);
     for (int k = 1; k <= speciesCount; k++) {
-      if (k == 9)
-        menu->addSeparator();
-      connect(menu->addAction(library[k].name), &QAction::triggered, this,
-              [this, k] { act.addPlant(k); });
+      auto *b = tool(k == 7 ? "Road" : library[k].name, QString("Add %1, %2 m tall").arg(library[k].name).arg(library[k].height), "tile");
+      b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+      b->setIconSize({px(40), px(28)});
+      b->setIcon(plantPicture(k));
+      b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+      shelf->addWidget(b, (k - 1) / 4, (k - 1) % 4);
+      connect(b, &QToolButton::clicked, this, [this, k] { act.addPlant(k); });
     }
-    connect(plants, &QPushButton::clicked, this, [menu, plants] {
-      menu->popup(plants->mapToGlobal(QPoint(0, plants->height())));
-    });
+    v->addWidget(label("Mixes, with their density", "dim"));
+    h = line(v, 5);
+    for (auto &m : mixes) {
+      auto *b = button(m.name, QString(m.about) + ". Replaces the ready plants in use");
+      h->addWidget(b);
+      connect(b, &QPushButton::clicked, this, [this, q = &m] { act.mix(*q); });
+    }
+    auto *gr = group(v, grassRows);
+    gr->addWidget(label("Grass blades", "dim"));
+    row(gr, pBladeWidth, "Width", "Width of a blade", 0, 30, 2, 1, " mm", 1000, 0, "auto");
+    row(gr, pBend, "Bend", "0 = straight", 0, 3, 1, 2, "x", 20);
+    row(gr, pDry, "Dry", "Dry blades", -1, 100, 1, 0, "%", 0, 0, "auto");
 
     v = card(root, "Surface", false);
     holder(v, pTerrain, {}, "Pick surface", "The object to plant on");
@@ -684,7 +826,7 @@ public:
 
     v = card(root, "Pattern", true);
     auto *g = new QGridLayout;
-    g->setSpacing(px(2));
+    g->setSpacing(px(4));
     v->addLayout(g);
     int n = 0;
     for (auto &r : recipes) {
@@ -692,10 +834,10 @@ public:
       b->setCheckable(true);
       b->setAutoExclusive(true);
       b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-      b->setIconSize({px(30), px(20)});
+      b->setIconSize({px(40), px(27)});
       b->setIcon(recipePicture(r, 2));
       b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-      g->addWidget(b, n / 5, n % 5);
+      g->addWidget(b, n / 4, n % 4);
       n++;
       tiles.push_back(b);
       connect(b, &QToolButton::clicked, this, [this, q = &r] {
@@ -716,7 +858,7 @@ public:
     row(v, pFieldSize, "Size", "Size of the patches", .1, 100, 2.5, 1, " m", 10000);
     v->addWidget(view = new TopView);
 
-    v = card(root, "Areas && paint", true);
+    v = card(root, "Areas", true);
     holder(v, pInclude, "Inside", "+ Spline", "Plants grow only inside these "
                                               "closed splines");
     holder(v, pExclude, "Outside", "+ Spline", "Nothing grows inside these "
@@ -724,15 +866,6 @@ public:
     holder(v, pImage, "Image", "Load", "White grows, black stays empty. Fits "
                                        "the surface seen from above");
     check(v, pInvert, "Invert image", "Black grows, white stays empty");
-    h = line(v, 5);
-    h->addWidget(paintButton = button("Paint", "Drag to grow, Ctrl to erase, "
-                                               "right-click to finish"), 1);
-    auto *wipe = button("Clear paint", "Forget every stroke");
-    h->addWidget(wipe, 1);
-    connect(paintButton, &QPushButton::clicked, this, [this] { act.paint(); });
-    connect(wipe, &QPushButton::clicked, this, [this] { act.clear(pStrokes); });
-    row(v, pBrush, "Brush", "Radius of the brush", .05, 50, 2.5, 2, " m", 1000);
-    check(v, pPaintOnly, "Only where painted", "Start empty and paint the plants");
     row(v, pMinSlope, "Min slope", "Flatter areas stay empty", 0, 180, 1, 0,
         degrees);
     check(v, pUseHeight, "Limit by height", "Uses the world Z of the surface");
@@ -741,9 +874,69 @@ public:
     for (auto id : {pLow, pHigh})
       rows[{id, 0}].box->setMinimum(-10000);
 
+    v = card(root, "Paint", true, true);
+    tools = new QButtonGroup(this);
+    tools->setExclusive(false);
+    h = line(v, 4);
+    int t = 0;
+    for (auto [name, tip] : {std::pair{"Add", "Paint plants of the chosen model"},
+                             {"Erase", "Remove any plant: paths, clearings, corrections"},
+                             {"Restore", "Bring back automatic plants you erased"}}) {
+      auto *b = button(name, tip);
+      b->setCheckable(true);
+      tools->addButton(b, t++);
+      h->addWidget(b);
+    }
+    connect(tools, &QButtonGroup::idClicked, this, [this](int i) {
+      act.brush(state.tool == i ? int(tNone) : i, brushModel->currentIndex() - 1);
+    });
+    auto *br = group(v, brushRows);
+    h = line(br, 5);
+    auto *bl = label("Model");
+    bl->setFixedWidth(px(56));
+    h->addWidget(bl);
+    h->addWidget(brushModel = new QComboBox, 1);
+    brushModel->setFocusPolicy(Qt::NoFocus);
+    brushModel->installEventFilter(noWheel);
+    brushModel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    brushModel->setToolTip("What Add paints");
+    connect(brushModel, &QComboBox::activated, this, [this](int i) {
+      if (state.tool == tAdd)
+        act.brush(tAdd, i - 1);
+    });
+    row(br, pBrush, "Radius", "Size of the brush", .05, 50, 2.5, 2, " m", 1000);
+    row(br, pPaintGap, "Distance", "Between painted plants. Bigger than the radius = "
+                                   "one plant per click", .01, 20, 2.5, 2, " m", 1000);
+    v->addWidget(wipePlants = button({}, "Remove every plant painted by hand"));
+    v->addWidget(wipeErased = button({}, "Bring back everything you erased"));
+    connect(wipePlants, &QPushButton::clicked, this, [this] { act.clearPaint(false); });
+    connect(wipeErased, &QPushButton::clicked, this, [this] { act.clearPaint(true); });
+    check(v, pHandOnly, "Only painted plants", "Turns the automatic scatter off");
+
+    v = card(root, "Display", false);
+    display = choice(v, pDisplay, {{"Dots", "Fastest"},
+                                   {"Boxes", "Real size, light"},
+                                   {"Mesh", "Full models"}});
+    row(v, pPreview, "Show", "Viewport only. The render is always complete", 1,
+        100, 1, 0, "%");
+    auto *mats = button("Update materials",
+                        "Builds one material from the materials of the models");
+    connect(mats, &QPushButton::clicked, this, [this] { act.materials(); });
+    v->addWidget(mats);
+
+    v = card(root, "Animation", true);
+    check(v, pStick, "Keep the same plants", "Plants are placed once and travel with "
+                                             "the surface. Off = placed again on every frame");
+    auto *mo = group(v, motionRows);
+    mo->addWidget(label("When the surface moves", "dim"));
+    orient = choice(mo, pFollow, {{"Stay upright", "Plants keep their orientation"},
+                                  {"Lean with it", "Plants follow the normal of the surface"}});
+    row(mo, pBase, "Frame", "The frame where plants are placed", -100, 1000, 1, 0, "", 1000000);
+    rows[{pBase, 0}].box->setMinimum(-1000000);
+
     v = card(root, "Advanced", true);
     v->addWidget(label("Plant on", "dim"));
-    place = choice(v, pPlace, {{"Ground", "Over the surface"},
+    place = choice(v, pPlace, {{"Area", "Over the surface"},
                                {"Path", "Along a spline"},
                                {"Points", "On the children of a helper"},
                                {"PFlow", "On Particle Flow particles"}});
@@ -758,16 +951,31 @@ public:
     row(v, pFar, "Far from", "Distance where plants get simpler", .1, 200, 2.5, 1,
         " m", 100000);
 
-    v = card(root, "Display", false);
-    display = choice(v, pDisplay, {{"Dots", "Fastest"},
-                                   {"Boxes", "Real size, light"},
-                                   {"Mesh", "Full models"}});
-    row(v, pPreview, "Show", "Viewport only. The render is always complete", 1,
-        100, 1, 0, "%");
-    auto *mats = button("Update materials",
-                        "Builds one material from the materials of the models");
-    connect(mats, &QPushButton::clicked, this, [this] { act.materials(); });
-    v->addWidget(mats);
+    v = card(root, "About", true);
+    h = line(v, 8);
+    auto *logo = new QLabel;
+    QPixmap art;
+    art.loadFromData(logoPng, sizeof(logoPng));
+    art = art.scaled(QSize(44, 44) * 2 * uiScale, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    art.setDevicePixelRatio(2);
+    logo->setPixmap(art);
+    h->addWidget(logo);
+    auto *words = new QVBoxLayout;
+    words->setSpacing(px(2));
+    words->addStretch();
+    words->addWidget(label("Forest Lite Fast", "title"));
+    words->addWidget(label(QString("Version ") + version, "dim"));
+    words->addWidget(label("by Javi Bravo"));
+    words->addStretch();
+    h->addLayout(words, 1);
+    h = line(v, 5);
+    for (auto [name, url] : {std::pair{"GitHub", "https://github.com/javibravo-vfx/ForestLiteFast-max"},
+                             {"Check for updates", "https://github.com/javibravo-vfx/ForestLiteFast-max/releases/latest"}}) {
+      auto *b = button(name, url);
+      h->addWidget(b, QString(name).size() > 8 ? 2 : 1);
+      connect(b, &QPushButton::clicked, this, [u = QString(url)] { QDesktopServices::openUrl(QUrl(u)); });
+    }
+    v->addWidget(label("Update it with Studio Installer.", "dim"));
     rebuildModels();
     note->hide();
   }
@@ -784,7 +992,10 @@ public:
     // Only these show or hide controls.
     auto layoutOf = [](const PanelState &s) {
       std::vector<double> v{double(!s.image.isEmpty()), double(!s.camera.isEmpty())};
-      for (Param id : {pPattern, pField, pPlace, pUseHeight})
+      v.push_back(s.tool);
+      v.push_back(double(std::count_if(s.models.begin(), s.models.end(),
+                                       [](auto &m) { return m.grass; }) > 0));
+      for (Param id : {pPattern, pField, pPlace, pUseHeight, pStick})
         if (auto it = s.values.find(id); it != s.values.end())
           v.push_back(it->second);
       return v;
@@ -798,7 +1009,9 @@ public:
       QSignalBlocker block(entries[i].weight);
       if (!entries[i].weight->isSliderDown())
         entries[i].weight->setValue(int(std::lround(m.weight)));
-      rows[{pSizes, int(i)}].show(m.size);
+      rows[{pHeights, int(i)}].show(m.height);
+      rows[{pOwnMin, int(i)}].show(m.least);
+      rows[{pOwnMax, int(i)}].show(m.most);
       rows[{pPatches, int(i)}].show(m.patch);
       updateChip(i);
     }
@@ -815,7 +1028,7 @@ public:
       if (!seed->typing())
         seed->setValue(value(pSeed));
     }
-    for (auto [group, id] : {std::pair{display, pDisplay}, {place, pPlace}})
+    for (auto [group, id] : {std::pair{display, pDisplay}, {place, pPlace}, {orient, pFollow}})
       if (auto *b = group->button(int(value(id))))
         b->setChecked(true);
     // Only the controls that do something right now.
@@ -850,8 +1063,12 @@ public:
     fill(pImage, state.image);
     fill(pGuide, state.guide);
     fill(pCamera, state.camera);
-    paintButton->setText(state.strokes ? QString("Paint (%1)").arg(state.strokes)
-                                       : QString("Paint"));
+    showBrush();
+    bool grass = false;
+    for (auto &m : state.models)
+      grass |= m.grass;
+    grassRows->setVisible(grass);
+    motionRows->setVisible(value(pStick) != 0);
     // Highlight the next thing to do on an empty Forest.
     const bool none = state.terrain.isEmpty() && int(value(pPlace)) == onSurface;
     highlight(holders[pTerrain].button, none);
@@ -869,6 +1086,8 @@ public:
     state.dots = next.dots, state.bounds = next.bounds;
     view->show(state);
     count->setText(next.count);
+    state.painted = next.painted, state.erased = next.erased;
+    showBrush();
   }
   // A constant width: 3ds Max picks its number of columns from this, and it
   // must not change with a text or a value.

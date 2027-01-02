@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(ForestLiteFast VERSION 0.8.3 LANGUAGES CXX)
+project(ForestLiteFast VERSION 0.9.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
@@ -43,7 +43,7 @@ if(MAXSDK_ROOT)
   target_link_options(ForestLiteFast PRIVATE /MAP)
   target_include_directories(ForestLiteFast PRIVATE core max "${MAXSDK_ROOT}/include")
   target_link_directories(ForestLiteFast PRIVATE "${MAXSDK_LIB}")
-  target_link_libraries(ForestLiteFast PRIVATE core geom mesh maxutil paramblk2 mnmath maxscrpt
+  target_link_libraries(ForestLiteFast PRIVATE core geom mesh maxutil paramblk2 mnmath
     ${MAXSDK_QT_LIBS} Qt6::Widgets user32)
   set_target_properties(ForestLiteFast PROPERTIES PREFIX "" SUFFIX ".dlo")
 endif()

@@ -19,7 +19,7 @@ enum Param : short {
   pAlign = 26,
   pDisplay = 27,
   pKinds = 28,   // 0 = scene object, 1..11 = built-in plant
-  pSizes = 29,   // scale of this model
+  // 29: one scale per model in 0.8.3
   pPatches = 30, // metres, 0 = everywhere
   pMutes = 31,
   pPlace = 32,
@@ -36,8 +36,8 @@ enum Param : short {
   pUseHeight = 43,
   pLow = 44,
   pHigh = 45,
-  pPaintOnly = 46,
-  pStrokes = 47,
+  pHandOnly = 46, // no automatic plants
+  // 47: paint of 0.8.3
   pBrush = 48,
   pImage = 49,
   pInvert = 50,
@@ -46,15 +46,27 @@ enum Param : short {
   pSide = 53,
   pMinSlope = 54,
   pStep = 55,
+  pPaint = 56,
+  pPaintGap = 57,
+  pStick = 58,
+  pBase = 59, // frame where plants are placed
+  pFollow = 60,
+  pHeights = 61, // metres, 0 = the model's own
+  pOwnMin = 62,  // 0 = the range in Look
+  pOwnMax = 63,
+  pBladeWidth = 64, // millimetres, 0 = automatic
+  pBend = 65,
+  pDry = 66, // percent, -1 = automatic
 };
 enum Display { dDots = 0, dBoxes = 1, dMesh = 2 };
+enum Tool { tNone = -1, tAdd = 0, tErase = 1, tRestore = 2 };
 enum Place { onSurface = 0, onPath = 1, onObjects = 2, onParticles = 3 };
 struct Preset {
   const char *name;
   float density, spacing, minScale, maxScale, slope, tilt, align;
 };
 constexpr Preset presets[] = {
-    {"Forest", .05f, 2.5f, .8f, 1.2f, 45.f, 3.f, 0.f},
+    {"Trees", .05f, 2.5f, .8f, 1.2f, 45.f, 3.f, 0.f},
     {"Grass", 20.f, 0.f, .7f, 1.3f, 60.f, 12.f, 60.f},
     {"Rocks", .1f, 1.f, .4f, 1.6f, 70.f, 15.f, 100.f},
 };

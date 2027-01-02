@@ -1,4 +1,4 @@
-#include "filters.hpp"
+#include "paint.hpp"
 #include "plants.hpp"
 #include <chrono>
 #include <iostream>
@@ -241,15 +241,14 @@ void run() {
   f = Filters{};
   f.exclude = {outer};
   CHECK(about(double(generate(field, c, {}, f).items.size()), base.items.size() * .75, .05));
+  // Erase a disk, bring its middle back.
   f = Filters{};
-  f.paintedOnly = true;
-  CHECK(generate(field, c, {}, f).items.empty());
-  f.paint(parsePaint(L"50000 50000 10000 50000 50000 -5000 "));
-  auto painted = generate(field, c, {}, f);
-  CHECK(painted.items.size() > 180 && painted.items.size() < 290);
-  for (auto &i : painted.items) {
+  f.erase({{50, 50, -10}, {50, 50, 5}});
+  auto holed = generate(field, c, {}, f);
+  CHECK(subset(holed) && holed.items.size() < base.items.size());
+  for (auto &i : holed.items) {
     double d = std::hypot(i.m[9] - 50, i.m[10] - 50);
-    CHECK(d > 4.999 && d < 10.001);
+    CHECK(d < 5.001 || d > 9.999);
   }
   for (int kind = fNoise; kind <= fClumps; kind++) {
     f = Filters{};
@@ -266,6 +265,115 @@ void run() {
     CHECK(i.m[9] <= 50 && i.m[10] >= 50);
   f.invert = true;
   CHECK(about(double(generate(field, c, {}, f).items.size()), base.items.size() * .75, .05));
+
+  // Painting: keeps its distance, stays on the surface, survives saving.
+  {
+    Frame tilted;
+    tilted.origin = {500, 100, 20};
+    tilted.x = {0, 1, 0}, tilted.y = {-1, 0, 0};
+    std::vector<Triangle> hill;
+    for (int i = 0; i < 40; i++)
+      for (int j = 0; j < 40; j++) {
+        auto at = [&](int a, int b) {
+          return tilted.origin + tilted.x * (a * 100.) + tilted.y * (b * 100.) +
+                 Vec{0, 0, 80 * std::sin(a * .4)};
+        };
+        hill.push_back({at(i, j), at(i + 1, j), at(i + 1, j + 1)});
+        hill.push_back({at(i, j), at(i + 1, j + 1), at(i, j + 1)});
+      }
+    Ground ground(hill, tilted, .01);
+    Spot hit;
+    CHECK(rayHit(hill, {500 - 2000, 100 + 2000, 9000}, {0, 0, -1}, hit));
+    CHECK(!rayHit(hill, {5000, 5000, 9000}, {0, 0, -1}, hit));
+    rayHit(hill, {500 - 2000, 100 + 2000, 9000}, {0, 0, -1}, hit);
+    Vec mid = tilted.local(hit.p) * .01;
+    CHECK(std::abs(mid.x - 20) < 1e-6 && std::abs(mid.y - 20) < 1e-6);
+    Paint paint;
+    Spacing hand(1, 1000);
+    std::vector<Vec> others{{20, 20, mid.z}};
+    uint64_t random = 7;
+    for (int i = 0; i < 20; i++)
+      dab(paint, ground, mid, 5, 1, hand, others, random, [](double v) { return v < .5 ? 0 : 2; });
+    CHECK(paint.plants.size() > 45 && paint.plants.size() < 95);
+    for (size_t i = 0; i < paint.plants.size(); i++) {
+      auto &q = paint.plants[i];
+      CHECK(std::hypot(q.p.x - mid.x, q.p.y - mid.y) < 5.001);
+      CHECK(length(q.p - others[0]) > .349 && (q.model == 0 || q.model == 2));
+      Vec again = q.p;
+      CHECK(ground.find(again, hit) && std::abs(again.z - q.p.z) < 1e-9);
+      CHECK(length(tilted.local(hit.p) * .01 - q.p) < 1e-5);
+      for (size_t j = 0; j < i; j++)
+        CHECK(length(q.p - paint.plants[j].p) >= .999);
+    }
+    const size_t n = paint.plants.size();
+    paint.erase({mid.x + 3, mid.y, 0}, 2);
+    CHECK(paint.plants.size() < n && paint.strokes.size() == 1);
+    paint.restore(mid, 1);
+    Paint back = Paint::load(paint.save());
+    CHECK(back.plants.size() == paint.plants.size() && back.strokes.size() == 2);
+    CHECK(back.strokes[0].r == -2 && back.strokes[1].r == 1);
+    CHECK(length(back.plants[3].p - paint.plants[3].p) < .001 &&
+          back.plants[3].id == paint.plants[3].id);
+    back.removeModel(0);
+    for (auto &q : back.plants)
+      CHECK(q.model == 1);
+    CHECK(Paint::load(L"").empty() && Paint::load(L"P 1 2").empty() &&
+          Paint::load(L"junk 5 5").empty());
+  }
+
+  // Animation: same plants on every frame, glued to a moving surface.
+  {
+    auto wave = [](double t) {
+      std::vector<Triangle> out;
+      auto at = [&](int i, int j) {
+        return Vec{i * 2., j * 2., 6 * std::sin(i * .5 + t) * std::cos(j * .4 - t)};
+      };
+      for (int i = 0; i < 50; i++)
+        for (int j = 0; j < 50; j++) {
+          out.push_back({at(i, j), at(i + 1, j), at(i + 1, j + 1)});
+          out.push_back({at(i, j), at(i + 1, j + 1), at(i, j + 1)});
+        }
+      return out;
+    };
+    Config k;
+    k.density = .2, k.minDistance = 1, k.maxSlope = 40, k.tilt = 5;
+    const auto rest = wave(0);
+    const auto still = generate(rest, k);
+    // Deciding again on every frame is what made plants blink.
+    CHECK(generate(wave(.5), k).items.size() != still.items.size());
+    for (double t : {.5, 2., 40.}) {
+      const auto now = wave(t);
+      const auto keep = generate(rest, k, {}, KeepAll{}, {&now, k.frame, false});
+      const auto lean = generate(rest, k, {}, KeepAll{}, {&now, k.frame, true});
+      CHECK(keep.items.size() == still.items.size() && lean.items.size() == still.items.size());
+      double most = 0;
+      for (size_t i = 0; i < still.items.size(); i++) {
+        auto &a = still.items[i], &b = keep.items[i], &d = lean.items[i];
+        CHECK(a.model == b.model && std::abs(a.m[9] - b.m[9]) < 1e-4);
+        for (int q = 0; q < 9; q++)
+          CHECK(std::abs(a.m[q] - b.m[q]) < 1e-6); // orientation kept
+        Spot under;
+        CHECK(rayHit(now, {b.m[9], b.m[10], 100}, {0, 0, -1}, under));
+        CHECK(std::abs(under.p.z - b.m[11]) < .01);
+        CHECK(std::abs(d.scale() - a.scale()) < 1e-5);
+        most = std::max(most, std::acos(std::min(1., dot(a.up(), d.up()))));
+      }
+      CHECK(most > .3); // and here it leans
+    }
+    // The object turns as a whole: plants turn with it, in both modes.
+    Frame turned;
+    turned.x = {0, 1, 0}, turned.y = {-1, 0, 0};
+    auto spun = rest;
+    for (auto &q : spun)
+      for (Vec *v : {&q.a, &q.b, &q.c})
+        *v = {-v->y, v->x, v->z};
+    for (bool follow : {false, true}) {
+      auto r = generate(rest, k, {}, KeepAll{}, {&spun, turned, follow});
+      for (size_t i = 0; i < r.items.size(); i++)
+        CHECK(std::abs(r.items[i].m[1] - still.items[i].m[0]) < 1e-5 &&
+              std::abs(r.items[i].m[8] - still.items[i].m[8]) < 1e-5);
+    }
+  }
 
   // Guides.
   std::vector<Guide> path;

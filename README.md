@@ -1,7 +1,7 @@
 <p align="center"><img src="assets/ForestLiteFast.png" width="104" alt="Forest Lite Fast"></p>
 <h1 align="center">Forest Lite Fast</h1>
 <p align="center">Simple scatter for 3ds Max 2027</p>
-<p align="center"><img src="docs/panel.png" width="480" alt="The Forest Lite Fast panel"></p>
+<p align="center"><img src="docs/panel.png" width="720" alt="The Forest Lite Fast panel"></p>
 
 Select the ground and the plants, run **Create Forest**, done.
 
@@ -13,13 +13,16 @@ Use Studio Installer with 3ds Max closed. Or copy the `ForestLiteFast` folder of
 
 ## Use
 
-- **Models**: your own objects, with their materials, scale and pivot, or built-in grass and trees. The slider sets how often each one appears. Click a name for its own size and patches, or the dot to turn it off.
-- **Surface**: plants stay attached to it. Make it bigger and new ones appear at the border, the rest do not move. Areas steeper than *Slope* stay empty.
-- **Look**: start from Forest, Grass or Rocks. *Spacing* keeps plants from overlapping.
+- **Models**: your own objects, with their materials, scale and pivot. *Amount* sets how often each one appears. Click a name for its height in metres and its own scale.
+- **Ready plants**: eleven grasses and trees, and mixes of two with a density that suits them.
+- **Surface**: plants stay attached to it. Make it bigger and new ones appear at the border, the rest do not move.
+- **Look**: start from Trees, Grass or Rocks. *Spacing* keeps plants from overlapping.
 - **Pattern**: grids, rows and natural patches, with a live top view.
-- **Areas & paint**: grow inside or outside closed splines, from an image, by height, or paint with a brush.
-- **Advanced**: plant along a spline, on helpers or on Particle Flow, and simplify built-in plants far from a camera.
+- **Areas**: grow inside or outside closed splines, from an image, by slope or by height.
+- **Paint**: add plants of the model you choose, erase paths and clearings, or bring back what you erased.
 - **Display**: viewport only. The render is always complete.
+- **Animation**: on a moving surface plants stay the same on every frame, upright or leaning with it.
+- **Advanced**: plant along a spline, on helpers or on Particle Flow, and simplify ready plants far from a camera.
 
 ## Known limits
 
@@ -27,7 +30,8 @@ Use Studio Installer with 3ds Max closed. Or copy the `ForestLiteFast` folder of
 - V-Ray instancing has not been measured. Check memory with few plants first.
 - V-Ray proxies render as their preview mesh.
 - Up to 1,000,000 plants per Forest.
-- Scenes saved with versions before 0.8 are not compatible.
+- Animated surfaces keep their plants while they keep the same triangles.
+- Scenes saved with versions before 0.9 lose their paint; before 0.8 they are not compatible.
 
 Building and tests: [docs/development.md](docs/development.md)
 

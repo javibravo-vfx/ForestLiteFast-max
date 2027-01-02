@@ -64,6 +64,8 @@ struct Config {
   double align = 0;          // 0 = straight up, 1 = follow the surface
   uint32_t seed = 42, limit = 1000000, threads = 8;
   std::vector<double> weights{1};
+  // Scale range of each model; models without one use lo and hi.
+  std::vector<std::pair<double, double>> ranges;
 };
 // Regular planting. Steps in metres, jitter 0..1, angle in degrees.
 enum PatternKind { patRandom, patGrid, patRows, patStaggered };
@@ -148,6 +150,10 @@ struct Spot {
   Vec p, n{0, 0, 1};
   double yaw = 0;
   uint64_t id = 0;
+  // Where it is glued: p = a + (b - a) * s + (c - a) * w of that triangle.
+  uint32_t face = UINT32_MAX;
+  float s = 0, w = 0;
+  int model = -1; // chosen by hand, or -1 to follow the weights
 };
 inline uint64_t key(const Config &c, uint64_t id) {
   return (uint64_t(c.seed) << 32) | uint32_t(id * 8);
@@ -171,8 +177,9 @@ inline size_t pick(const std::vector<double> &a, double u) {
                 a.begin());
 }
 inline uint32_t modelOf(const std::vector<double> &weights, const Config &c,
-                        uint64_t id) {
-  return uint32_t(pick(weights, random01(key(c, id) + 5)));
+                        const Spot &s) {
+  return s.model >= 0 ? uint32_t(s.model)
+                      : uint32_t(pick(weights, random01(key(c, s.id) + 5)));
 }
 struct Slopes {
   double least, most; // cosines
@@ -304,7 +311,8 @@ inline std::vector<Spot> randomSpots(const std::vector<Triangle> &tris,
               continue;
             out.push_back({appears * facing,
                            {t.a + (t.b - t.a) * s + (t.c - t.a) * w,
-                            normal * (1 / l), yaw, h & 0x1fffffff}});
+                            normal * (1 / l), yaw, h & 0x1fffffff,
+                            uint32_t(f), float(s), float(w)}});
           }
         before += adds;
       }
@@ -395,6 +403,7 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
   };
   std::vector<double> top(cols * rows, -INFINITY);
   std::vector<uint32_t> face(cols * rows);
+  std::vector<std::pair<float, float>> bary(cols * rows);
   size_t work = 0;
   for (size_t f = 0; f < tris.size(); f++) {
     auto a = rot(tris[f].a), b = rot(tris[f].b), d = rot(tris[f].c);
@@ -424,7 +433,7 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
           continue;
         double z = a.z + s * p.z + w * q.z;
         if (z > top[id])
-          top[id] = z, face[id] = uint32_t(f);
+          top[id] = z, face[id] = uint32_t(f), bary[id] = {float(s), float(w)};
       }
   }
   std::vector<Spot> spots;
@@ -439,7 +448,8 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
     auto v = cell(id);
     spots.push_back({{(cs * v.x - sn * v.y) / u + c.frame.origin.x,
                       (sn * v.x + cs * v.y) / u + c.frame.origin.y, top[id]},
-                     unit(n), turn, name(id)});
+                     unit(n), turn, name(id), face[id], bary[id].first,
+                     bary[id].second});
   }
   // A partial preview should cover the whole field.
   for (size_t i = spots.size(); i > 1; i--)
@@ -451,8 +461,26 @@ inline std::vector<Spot> patternSpots(const std::vector<Triangle> &tris,
   }
   return spots;
 }
+// The surface now, when the plants were placed on it at another time.
+struct Motion {
+  const std::vector<Triangle> *now = nullptr;
+  Frame frame;
+  bool follow = false; // lean with the surface, or keep the orientation
+};
+inline Vec turnFromTo(Vec v, Vec from, Vec to) {
+  const Vec axis = cross(from, to);
+  const double cs = dot(from, to);
+  if (cs < -.9999)
+    return v; // upside down: there is no single answer
+  return v * cs + cross(axis, v) + axis * (dot(axis, v) / (1 + cs));
+}
 inline void plant(const std::vector<Spot> &spots, const Config &c,
-                  const std::vector<double> &weights, Result &result) {
+                  const std::vector<double> &weights, Result &result,
+                  const Motion &motion = {}) {
+  auto carried = [&](Vec v) { // what the object itself turned
+    const Frame &a = c.frame, &b = motion.frame;
+    return b.x * dot(v, a.x) + b.y * dot(v, a.y) + b.z * dot(v, a.z);
+  };
   result.items.resize(spots.size());
   parallel(spots.size(), c.threads, [&](size_t start, size_t end) {
     for (size_t i = start; i < end; i++) {
@@ -477,13 +505,28 @@ inline void plant(const std::vector<Spot> &spots, const Config &c,
         };
         ax = rot(ax), ay = rot(ay), up = rot(up);
       }
-      const double size = c.lo + (c.hi - c.lo) * random01(k + 4);
+      const uint32_t which = modelOf(weights, c, s);
+      const auto [lo, hi] =
+          which < c.ranges.size() ? c.ranges[which] : std::pair{c.lo, c.hi};
+      const double size = lo + (hi - lo) * random01(k + 4);
+      Vec at = s.p;
+      if (motion.now && s.face < motion.now->size()) {
+        auto &t = (*motion.now)[s.face];
+        at = t.a + (t.b - t.a) * double(s.s) + (t.c - t.a) * double(s.w);
+        ax = carried(ax), ay = carried(ay), up = carried(up);
+        const Vec n = cross(t.b - t.a, t.c - t.a);
+        if (motion.follow && length(n) > 0) {
+          const Vec from = carried(s.n), to = unit(n);
+          ax = turnFromTo(ax, from, to), ay = turnFromTo(ay, from, to);
+          up = turnFromTo(up, from, to);
+        }
+      }
       ax = ax * size, ay = ay * size, up = up * size;
       result.items[i] = {{float(ax.x), float(ax.y), float(ax.z), float(ay.x),
                           float(ay.y), float(ay.z), float(up.x), float(up.y),
-                          float(up.z), float(s.p.x), float(s.p.y),
-                          float(s.p.z)},
-                         modelOf(weights, c, s.id)};
+                          float(up.z), float(at.x), float(at.y),
+                          float(at.z)},
+                         which};
     }
   });
 }
@@ -492,14 +535,15 @@ inline void plant(const std::vector<Spot> &spots, const Config &c,
 struct KeepAll {
   bool operator()(const Spot &, uint32_t) const { return true; }
 };
+// Decides where plants go. Fills everything in `result` but the plants.
 template <class Keep = KeepAll>
-Result generate(const std::vector<Triangle> &tris, const Config &c,
-                const Pattern &pattern = {}, const Keep &keep = {}) {
-  Result result;
+std::vector<Spot> scatter(const std::vector<Triangle> &tris, const Config &c,
+                          const Pattern &pattern, const Keep &keep,
+                          Result &result) {
   checkConfig(c);
   const auto weights = cumulative(c);
   if (weights.empty())
-    return result;
+    return {};
   auto spots = pattern.kind == patRandom
                    ? randomSpots(tris, c, result)
                    : patternSpots(tris, c, pattern, result);
@@ -507,7 +551,7 @@ Result generate(const std::vector<Triangle> &tris, const Config &c,
     std::vector<char> ok(spots.size());
     parallel(spots.size(), c.threads, [&](size_t a, size_t b) {
       for (size_t i = a; i < b; i++)
-        ok[i] = keep(spots[i], modelOf(weights, c, spots[i].id));
+        ok[i] = keep(spots[i], modelOf(weights, c, spots[i]));
     });
     size_t n = 0;
     for (size_t i = 0; i < spots.size(); i++)
@@ -515,7 +559,15 @@ Result generate(const std::vector<Triangle> &tris, const Config &c,
         spots[n++] = spots[i];
     spots.resize(n);
   }
-  plant(spots, c, weights, result);
+  return spots;
+}
+template <class Keep = KeepAll>
+Result generate(const std::vector<Triangle> &tris, const Config &c,
+                const Pattern &pattern = {}, const Keep &keep = {},
+                const Motion &motion = {}) {
+  Result result;
+  const auto spots = scatter(tris, c, pattern, keep, result);
+  plant(spots, c, cumulative(c), result, motion);
   return result;
 }
 inline Result generateGuided(const std::vector<Guide> &guides, const Config &c) {
@@ -528,7 +580,8 @@ inline Result generateGuided(const std::vector<Guide> &guides, const Config &c) 
   result.capped = guides.size() > c.limit;
   std::vector<Spot> spots;
   for (size_t i = 0; i < std::min<size_t>(guides.size(), c.limit); i++)
-    spots.push_back({guides[i].position, {0, 0, 1}, guides[i].yaw, guides[i].id});
+    spots.push_back({guides[i].position, {0, 0, 1}, guides[i].yaw, guides[i].id,
+                     UINT32_MAX, 0, 0, -1});
   plant(spots, c, weights, result);
   return result;
 }

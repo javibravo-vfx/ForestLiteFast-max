@@ -1,9 +1,6 @@
 // Where plants may grow: areas, paint, height, patches and images.
 #pragma once
 #include "forest.hpp"
-#include <locale>
-#include <sstream>
-#include <string>
 #include <unordered_map>
 namespace flf {
 using Loop = std::vector<Vec>; // metres, seen from above
@@ -75,20 +72,10 @@ inline double field(int kind, double u, double v, uint32_t seed) {
                     .1 * valueNoise(5 * u, 5 * v, seed + 2) - .49));
   return sat(3 * f - 1);
 }
+// Erased areas, in the surface's own space seen from above.
 struct Stroke {
-  double x, y, r; // metres; negative radius erases
+  double x, y, r; // metres; negative = erase, positive = bring back
 };
-// "x y r x y r ..." in millimetres.
-inline std::vector<Stroke> parsePaint(const std::wstring &text) {
-  std::wistringstream in(text);
-  in.imbue(std::locale::classic());
-  std::vector<Stroke> out;
-  double x, y, r;
-  while (out.size() < 10000 && in >> x >> y >> r)
-    if (r != 0 && std::isfinite(x + y + r))
-      out.push_back({x * .001, y * .001, r * .001});
-  return out;
-}
 struct Mask { // white grows, black stays empty
   int width = 0, height = 0;
   std::vector<unsigned char> pixels;
@@ -110,13 +97,12 @@ struct Filters {
   double low = 0, high = 0; // metres, world Z
   int kind = fNone;
   double size = 5;
-  bool paintedOnly = false;
   bool useMask = false, invert = false;
   Mask mask;
   Vec maskLow, maskHigh;       // scene units
   std::vector<double> patches; // per model, metres, 0 = off
 
-  void paint(std::vector<Stroke> s) {
+  void erase(std::vector<Stroke> s) {
     strokes = std::move(s);
     cell = .001;
     for (auto &q : strokes)
@@ -135,18 +121,19 @@ struct Filters {
       return false;
     if ((useInclude && !inside(include, x, y)) || inside(exclude, x, y))
       return false;
-    bool painted = !paintedOnly;
-    if (auto it = index.find(bucket(x, y)); it != index.end())
+    const Vec own = frame.local(s.p) * metersPerUnit;
+    bool alive = true;
+    if (auto it = index.find(bucket(own.x, own.y)); it != index.end())
       for (auto k = it->second.rbegin(); k != it->second.rend(); ++k) {
         auto &q = strokes[*k]; // the last stroke wins
-        if ((x - q.x) * (x - q.x) + (y - q.y) * (y - q.y) <= q.r * q.r) {
-          painted = q.r > 0;
+        if ((own.x - q.x) * (own.x - q.x) + (own.y - q.y) * (own.y - q.y) <=
+            q.r * q.r) {
+          alive = q.r > 0;
           break;
         }
       }
-    if (!painted)
+    if (!alive)
       return false;
-    const Vec own = frame.local(s.p) * metersPerUnit;
     const uint64_t k = ((uint64_t(seed) << 32) | uint32_t(s.id * 8)) ^
                        0x6a09e667f3bcc908ULL;
     if (kind && size > 0 &&

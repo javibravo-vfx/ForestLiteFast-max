@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
   core.ClearPickMode();
   CHECK(note() == "Add at least one model.");
   core.list.n = {&a, &b, &a};
-  CHECK(press("+ List"));
+  CHECK(press("By name"));
   CHECK(f->pblock2->Count(pModels) == 2 && f->pblock2->Count(pWeights) == 2);
   const int n = f->NumberOfRenderMeshes();
   CHECK(n > 460 && n < 560 && theHold.depth == 0);
@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
       break;
     }
   CHECK(self.mtl == &stone);
-  for (Param id : {pModels, pWeights, pKinds, pSizes, pPatches, pMutes})
+  for (Param id : {pModels, pWeights, pKinds, pHeights, pOwnMin, pOwnMax, pPatches, pMutes})
     CHECK(f->pblock2->Count(id) == 1);
   CHECK(press("Update materials") && self.mtl != &stone);
   f->UpdateMesh(0);
@@ -292,41 +292,196 @@ int main(int argc, char **argv) {
   CHECK(note().startsWith("The density image"));
   f->pblock2->SetValue(pImage, 0, L"");
 
-  // Painting, pattern, sizes and mutes.
-  f->pblock2->SetValue(pPaintOnly, 0, 1);
-  f->pblock2->SetValue(pStrokes, 0, L"50000 50000 10000 ");
+  // Painting with the real brush, through its mouse handler.
+  f->pblock2->SetValue(pDensity, 0, .05f);
+  f->pblock2->SetValue(pSpacing, 0, 0.f);
+  f->pblock2->SetValue(pBrush, 0, 3.f);
+  f->pblock2->SetValue(pPaintGap, 0, 1.f);
   f->UpdateMesh(0);
-  CHECK(f->NumberOfRenderMeshes() > 200 && f->NumberOfRenderMeshes() < 420);
+  const int autos = f->NumberOfRenderMeshes();
+  auto mouse = [&](int msg, int point, int x1, int y1, int flags = 0) {
+    return brush().proc(nullptr, msg, point, flags, {x1, y1});
+  };
+  CHECK(press("Add") && core.command == &brush() && core.shown == 1);
+  mouse(MOUSE_FREEMOVE, 0, 3000, 3000);
+  CHECK(brush().circle.size() == 48 && f->NumberOfRenderMeshes() == autos);
+  for (auto q : brush().circle)
+    CHECK(std::abs(std::hypot(q.x - 3000, q.y - 3000) - 300) < 1);
+  brush().Display(0, &core.view, 0);
+  CHECK(core.view.gw.lines == 48);
+  int undos = theHold.accepted;
+  mouse(MOUSE_POINT, 0, 3000, 3000);
+  for (int x1 = 3000; x1 <= 7000; x1 += 50)
+    mouse(MOUSE_MOVE, 1, x1, 3000);
+  mouse(MOUSE_POINT, 1, 7000, 3000);
+  const int withPaint = f->NumberOfRenderMeshes();
+  CHECK(withPaint > autos + 120 && theHold.accepted == undos + 1 && theHold.depth == 0);
+  CHECK(int(f->paint.plants.size()) == withPaint - autos && !f->quick && !f->painting);
+  for (auto &q : f->paint.plants)
+    CHECK(q.model == 0 && q.p.y > 26.9 && q.p.y < 33.1);
+  // Erase a path across, automatic and painted plants alike.
+  CHECK(press("Erase"));
+  mouse(MOUSE_POINT, 0, 5000, 100);
+  for (int y1 = 100; y1 <= 9900; y1 += 50)
+    mouse(MOUSE_MOVE, 1, 5000, y1);
+  mouse(MOUSE_POINT, 1, 5000, 9900);
+  CHECK(f->NumberOfRenderMeshes() < withPaint);
+  for (auto &i : f->data.items)
+    CHECK(i.m[10] < 50 || i.m[10] > 9950 || std::abs(i.m[9] - 5000) > 295);
+  // Ctrl while adding erases too. A cancelled stroke leaves nothing.
+  CHECK(press("Add"));
+  const auto kept2 = f->NumberOfRenderMeshes();
+  mouse(MOUSE_POINT, 0, 3000, 3000, MOUSE_CTRL);
+  CHECK(f->NumberOfRenderMeshes() < kept2);
+  mouse(MOUSE_ABORT, 0, 0, 0);
+  CHECK(f->NumberOfRenderMeshes() == kept2 && core.command == &brush());
+  // Off the surface: nothing, and no crash.
+  mouse(MOUSE_POINT, 0, -5000, 3000), mouse(MOUSE_POINT, 1, -5000, 3000);
+  CHECK(f->NumberOfRenderMeshes() == kept2);
+  // Right click ends it.
+  mouse(MOUSE_PROPCLICK, 0, 0, 0);
+  QApplication::processEvents();
+  CHECK(!core.command && core.shown == 0 && !brush().active);
+  // Another tool of Max takes over.
+  CHECK(press("Add"));
+  struct Other : CommandMode {
+    int Class() override { return 0; }
+    int ID() override { return 1; }
+    MouseCallBack *MouseProc(int *) override { return nullptr; }
+    ChangeForegroundCallback *ChangeFGProc() override { return nullptr; }
+    BOOL ChangeFG(CommandMode *) override { return 0; }
+    void EnterMode() override {}
+    void ExitMode() override {}
+  } other;
+  core.SetCommandMode(&other);
+  CHECK(!brush().active && core.shown == 0);
+  core.command = nullptr;
+  // Undo = the saved text goes back. Painted plants follow a bigger plane.
+  const std::wstring saved = f->pblock2->str[pPaint];
+  f->pblock2->SetValue(pPaint, 0, L"");
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() == autos);
+  f->pblock2->SetValue(pPaint, 0, saved.c_str());
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() == kept2);
+  f->pblock2->SetValue(pHandOnly, 0, 1);
+  f->UpdateMesh(0);
+  CHECK(f->NumberOfRenderMeshes() == int(f->paint.plants.size()));
+  f->pblock2->SetValue(pHandOnly, 0, 0);
   ui->UpdateUI(0);
-  CHECK(press("Paint (1)") && scripts == 1 && press("Clear paint"));
-  CHECK(f->NumberOfRenderMeshes() == 0);
-  f->pblock2->SetValue(pPaintOnly, 0, 0);
+  for (auto *q : ui->findChildren<QPushButton *>())
+    if (q->text().startsWith("Clear ") || q->text().startsWith("Undo "))
+      q->click();
+  CHECK(f->NumberOfRenderMeshes() == autos && f->paint.empty());
+  f->pblock2->SetValue(pDensity, 0, 1.f);
+
+  // Animated surface: same plants on every frame, upright or leaning.
+  const auto flatGround = ground.m.vs;
+  struct Waves : TriObject {
+    Interval ObjectValidity(TimeValue t) override {
+      Interval v;
+      v.SetInstant(t);
+      return v;
+    }
+    Object *ConvertToType(TimeValue t, Class_ID) override {
+      for (size_t i = 0; i < m.vs.size(); i++)
+        m.vs[i].z = 300 * std::sin(m.vs[i].x * .002f + t * .01f);
+      return this;
+    }
+  } waves;
+  for (int i = 0; i <= 30; i++)
+    for (int j = 0; j <= 30; j++)
+      waves.m.vs.push_back({i * 333.f, j * 333.f, 0});
+  for (int i = 0; i < 30; i++)
+    for (int j = 0; j < 30; j++)
+      for (int k = 0; k < 2; k++) {
+        Face q;
+        const int a1 = i * 31 + j;
+        k ? q.setVerts(a1, a1 + 32, a1 + 1) : q.setVerts(a1, a1 + 31, a1 + 32);
+        waves.m.faces.push_back(q);
+      }
+  g.obj = &waves;
+  f->pblock2->SetValue(pTilt, 0, 0.f);
+  f->pblock2->SetValue(pAlign, 0, 0.f);
+  f->pblock2->SetValue(pDensity, 0, .2f);
+  f->pblock2->SetValue(pSlope, 0, 20.f);
+  f->pblock2->ping(pTerrain);
+  f->UpdateMesh(0);
+  const auto first1 = f->data.items;
+  CHECK(first1.size() > 500);
+  for (int t : {160, 320, 1600, 160, 0}) {
+    core.time = t;
+    f->UpdateMesh(t);
+    CHECK(f->data.items.size() == first1.size());
+    double moved = 0;
+    for (size_t i = 0; i < first1.size(); i++) {
+      const auto &a1 = first1[i], &b1 = f->data.items[i];
+      CHECK(std::abs(a1.m[9] - b1.m[9]) < .01 && std::abs(a1.m[0] - b1.m[0]) < 1e-5 &&
+            b1.up().z > .9999);
+      moved = std::max(moved, std::abs(double(a1.m[11] - b1.m[11])));
+    }
+    CHECK(t == 0 ? moved < .01 : moved > 50);
+  }
+  f->pblock2->SetValue(pFollow, 0, 1);
+  core.time = 320;
+  f->UpdateMesh(320);
+  double lean = 1;
+  for (auto &i : f->data.items)
+    lean = std::min(lean, i.up().z);
+  CHECK(lean < .95 && f->data.items.size() == first1.size());
+  f->pblock2->SetValue(pStick, 0, 0); // the old way: placed again every frame
+  f->UpdateMesh(320);
+  CHECK(f->data.items.size() != first1.size());
+  f->pblock2->SetValue(pStick, 0, 1);
+  f->pblock2->SetValue(pFollow, 0, 0);
+  // Painting on a frame that is not the base one sticks as well.
+  f->pblock2->SetValue(pHandOnly, 0, 1);
+  CHECK(press("Add"));
+  mouse(MOUSE_POINT, 0, 4000, 4000), mouse(MOUSE_POINT, 1, 4000, 4000);
+  brush().stop();
+  const size_t hands = f->data.items.size();
+  CHECK(hands > 5);
+  for (auto &i : f->data.items)
+    CHECK(std::abs(i.m[11] - 70 - 300 * std::sin((i.m[9] - 500) * .002 + 3.2)) < 20);
+  core.time = 0;
+  f->UpdateMesh(0);
+  CHECK(f->data.items.size() == hands);
+  f->pblock2->SetValue(pPaint, 0, L"");
+  f->pblock2->SetValue(pHandOnly, 0, 0);
+  g.obj = &ground;
+  ground.m.vs = flatGround;
+  f->pblock2->SetValue(pSlope, 0, 45.f);
+  f->pblock2->SetValue(pDensity, 0, 1.f);
+  f->pblock2->ping(pTerrain);
+  ui->UpdateUI(0);
+
   CHECK(press("Pattern"));
   for (auto *q : ui->findChildren<QToolButton *>("tile"))
     if (q->text() == "Rows")
       q->click();
   CHECK(f->NumberOfRenderMeshes() == 33 * 20);
-  f->pblock2->SetValue(pSizes, 0, 3.f, 0);
-  f->pblock2->SetValue(pMinScale, 0, 1.f);
-  f->pblock2->SetValue(pMaxScale, 0, 1.f);
+  // Height in metres and a scale range for one model.
+  f->pblock2->SetValue(pHeights, 0, 2.f, 0);
+  f->pblock2->SetValue(pOwnMin, 0, .5f, 0);
+  f->pblock2->SetValue(pOwnMax, 0, .5f, 0);
   f->UpdateMesh(0);
-  f->GetMultipleRenderMeshTM(0, &self, v, 0, tm, valid);
-  CHECK(std::abs(Length(tm.r[0]) - 3) < .001);
+  const double tall = f->sources[0]->box.pmax.z - f->sources[0]->box.pmin.z;
+  for (auto &i : f->data.items)
+    CHECK(std::abs(i.scale() * tall - 100) < .01); // 2 m x 0.5, in cm
+  f->pblock2->SetValue(pHeights, 0, 0.f, 0);
+  f->pblock2->SetValue(pOwnMin, 0, 0.f, 0);
+  f->pblock2->SetValue(pOwnMax, 0, 0.f, 0);
   f->pblock2->SetValue(pMutes, 0, 1, 0);
   ui->UpdateUI(0);
   CHECK(f->NumberOfRenderMeshes() == 0 && note().startsWith("Every model"));
   f->pblock2->SetValue(pMutes, 0, 0, 0);
 
   // Built-in plants: own materials, simpler far from the camera.
-  for (auto *q : ui->findChildren<QAction *>())
-    if (q->text() == "Oak")
-      q->trigger();
+  byTip(ui, "Add Oak")->click();
   CHECK(f->pblock2->Count(pModels) == 2 && f->sources.size() == 5);
   CHECK(self.mtl->subs.size() == 1 + plantMaterials);
   Mtl *edited = self.mtl->subs[3];
-  for (auto *q : ui->findChildren<QAction *>())
-    if (q->text() == "Birch")
-      q->trigger();
+  byTip(ui, "Add Birch")->click();
   CHECK(self.mtl->subs.size() == 1 + 2 * plantMaterials && self.mtl->subs[3] == edited &&
         self.mtl->subs[3 + plantMaterials] == edited);
   INode eye;
@@ -347,6 +502,18 @@ int main(int argc, char **argv) {
   }
   CHECK(near1 > 20 && far1 > 100);
   CHECK(std::abs(f->sources[1]->box.pmax.z - 1200) < 2); // a 12 m oak in cm
+
+  // A mix replaces the ready plants and keeps the objects of the scene.
+  CHECK(press("Arid"));
+  CHECK(f->pblock2->Count(pModels) == 3 && f->pblock2->GetINode(pModels, 0, 0) == &b);
+  CHECK(f->pblock2->GetInt(pKinds, 0, 1) == 6 && f->pblock2->GetInt(pKinds, 0, 2) == 7);
+  CHECK(std::abs(f->pblock2->GetFloat(pHeights, 0, 1) - .52) < 1e-6 && f->pblock2->GetFloat(pDry, 0) == 84);
+  CHECK(f->NumberOfRenderMeshes() > 10000);
+  const float wideBefore = f->sources[1]->box.pmax.x;
+  f->pblock2->SetValue(pBend, 0, 3.f);
+  f->UpdateMesh(0);
+  CHECK(f->sources[1]->box.pmax.x > wideBefore * 1.3);
+  CHECK(press("Forest") && f->pblock2->Count(pModels) == 3);
 
   // Guides.
   CHECK(press("Path"));
@@ -391,7 +558,6 @@ int main(int argc, char **argv) {
     auto *lost = desc.CreateQtWidget(*f, *f->pblock2, 0, rollup, a1, a2);
     lost->SetParamBlock(nullptr, nullptr);
     for (auto *q : lost->findChildren<QAbstractButton *>())
-      if (q->text() != "+ Plant")
         q->click();
     for (auto *q : lost->findChildren<QAction *>())
       q->trigger();
@@ -401,7 +567,7 @@ int main(int argc, char **argv) {
     delete lost;
   }
   // Closing the panel in the middle of a pick.
-  press("+ Pick");
+  press("In viewport");
   CHECK(core.mode);
   delete ui;
   CHECK(!core.mode && accel == 0 && theHold.depth == 0);

@@ -9,11 +9,10 @@
 #include <stdmat.h>
 #include <triobj.h>
 #include <units.h>
-#include <maxscript/maxscript.h>
 #include <Qt/QMaxParamBlockWidget.h>
 #undef near
 #undef far
-#include "forest.hpp"
+#include "paint.hpp"
 #include "panel.hpp"
 #include <array>
 #include <memory>
@@ -45,8 +44,26 @@ ParamBlockDesc2 pb(
     pWeights, L"weights", TYPE_FLOAT_TAB, 0, P_VARIABLE_SIZE, 4,
       p_default, 50.f, p_range, 0.f, 1000.f, p_end,
     pKinds, L"kinds", TYPE_INT_TAB, 0, P_VARIABLE_SIZE, 16, p_default, 0, p_end,
-    pSizes, L"sizes", TYPE_FLOAT_TAB, 0, P_VARIABLE_SIZE, 17, p_default, 1.f,
-      p_range, .001f, 1000.f, p_end,
+    pHeights, L"heights", TYPE_FLOAT_TAB, 0, P_VARIABLE_SIZE, 17,
+      p_default, 0.f, p_range, 0.f, 100000.f, p_end,
+    pOwnMin, L"ownMinScales", TYPE_FLOAT_TAB, 0, P_VARIABLE_SIZE, 44,
+      p_default, 0.f, p_range, 0.f, 100.f, p_end,
+    pOwnMax, L"ownMaxScales", TYPE_FLOAT_TAB, 0, P_VARIABLE_SIZE, 45,
+      p_default, 0.f, p_range, 0.f, 100.f, p_end,
+    pBladeWidth, L"bladeWidth", TYPE_FLOAT, 0, 46,
+      p_default, 0.f, p_range, 0.f, 1000.f, p_end,
+    pBend, L"bladeBend", TYPE_FLOAT, 0, 47,
+      p_default, 1.f, p_range, 0.f, 20.f, p_end,
+    pDry, L"dryPercent", TYPE_FLOAT, 0, 48,
+      p_default, -1.f, p_range, -1.f, 100.f, p_end,
+    pStick, L"keepPlants", TYPE_BOOL, 0, 49, p_default, TRUE, p_end,
+    pBase, L"baseFrame", TYPE_INT, 0, 50,
+      p_default, 0, p_range, -1000000, 1000000, p_end,
+    pFollow, L"leanWithSurface", TYPE_INT, 0, 51,
+      p_default, 0, p_range, 0, 1, p_end,
+    pPaint, L"paintData", TYPE_STRING, 0, 52, p_end,
+    pPaintGap, L"paintDistance", TYPE_FLOAT, 0, 53,
+      p_default, 2.f, p_range, .01f, 1000.f, p_end,
     pPatches, L"patches", TYPE_FLOAT_TAB, 0, P_VARIABLE_SIZE, 18,
       p_default, 0.f, p_range, 0.f, 10000.f, p_end,
     pMutes, L"mutes", TYPE_INT_TAB, 0, P_VARIABLE_SIZE, 19, p_default, 0, p_end,
@@ -80,8 +97,7 @@ ParamBlockDesc2 pb(
       p_default, 0.f, p_range, -10000.f, 10000.f, p_end,
     pHigh, L"highest", TYPE_FLOAT, 0, 36,
       p_default, 100.f, p_range, -10000.f, 10000.f, p_end,
-    pPaintOnly, L"onlyPainted", TYPE_BOOL, 0, 37, p_default, FALSE, p_end,
-    pStrokes, L"strokes", TYPE_STRING, 0, 38, p_end,
+    pHandOnly, L"onlyPainted", TYPE_BOOL, 0, 37, p_default, FALSE, p_end,
     pBrush, L"brushRadius", TYPE_FLOAT, 0, 39,
       p_default, 2.f, p_range, .05f, 1000.f, p_end,
     pImage, L"densityImage", TYPE_STRING, 0, 40, p_end,
@@ -264,10 +280,19 @@ class Forest final : public SimpleObject2 {
   // Models and surface are only copied again when one of them changes, so
   // dragging a slider never touches the heavy geometry.
   std::vector<std::unique_ptr<Source>> sources;
-  std::vector<Triangle> surface;
-  Vec surfaceLow, surfaceHigh;
-  Frame frame;
-  Interval sourceValid = NEVER;
+  Interval modelValid = NEVER;
+  struct Surface {
+    std::vector<Triangle> tris; // world space
+    Vec low, high;
+    Frame frame;
+    Interval valid = NEVER;
+  };
+  // Plants are placed on `base` and drawn on `now`. Same object, two times.
+  Surface now, base;
+  std::unique_ptr<Ground> ground; // finds painted plants on `base`
+  std::vector<Spot> spots;        // automatic plants, kept between frames
+  Result found;
+  Interval spotsValid = NEVER;
   bool proxies = false, badImage = false, noGuides = false;
   int openSplines = 0;
   Mesh empty;
@@ -285,14 +310,11 @@ class Forest final : public SimpleObject2 {
   static Matrix3 toLocal(INode *node, TimeValue t) {
     return node ? Inverse(node->GetObjectTM(t)) : Matrix3(TRUE);
   }
-  void loadSources(TimeValue t) {
-    sourceValid = FOREVER;
-    surface.clear();
-    surfaceLow = surfaceHigh = {};
-    sources.clear();
-    proxies = false;
+  void loadSurface(Surface &out, TimeValue t) {
+    out = {};
+    out.valid = FOREVER;
+    auto &[surface, surfaceLow, surfaceHigh, frame, sourceValid] = out;
     Mesh ground;
-    frame = {};
     INode *node = pblock2->GetINode(pTerrain, t);
     if (snapshot(node, t, ground, sourceValid)) {
       auto tm = worldTM(node, t, sourceValid);
@@ -325,6 +347,48 @@ class Forest final : public SimpleObject2 {
           surfaceHigh.y = std::max(surfaceHigh.y, p.y);
         }
     }
+  }
+  void loadSurfaces(TimeValue t) {
+    const bool stick = pblock2->GetInt(pStick, t) != 0;
+    const TimeValue rest = pblock2->GetInt(pBase, t) * GetTicksPerFrame();
+    const bool two = stick && rest != t;
+    if (two && !base.valid.InInterval(rest)) {
+      loadSurface(base, rest);
+      forgetSpots();
+    }
+    if (!now.valid.InInterval(t)) {
+      loadSurface(now, t);
+      if (!two)
+        forgetSpots();
+    }
+    // Without the same triangles there is nothing to hold on to.
+    if (!two || base.tris.size() != now.tris.size()) {
+      if (base.valid.InInterval(t) && stick && !two)
+        return;
+      base = now;
+      forgetSpots();
+    }
+  }
+  void forgetSpots() {
+    spotsValid = NEVER;
+    ground.reset();
+  }
+  const Ground &under() {
+    if (!ground)
+      ground = std::make_unique<Ground>(base.tris, base.frame,
+                                        GetSystemUnitScale(UNITS_METERS));
+    return *ground;
+  }
+  void loadModels(TimeValue t) {
+    modelValid = FOREVER;
+    auto &sourceValid = modelValid;
+    sources.clear();
+    proxies = false;
+    INode *node = nullptr;
+    Blades blades;
+    blades.width = pblock2->GetFloat(pBladeWidth, t) * .001;
+    blades.bend = pblock2->GetFloat(pBend, t);
+    blades.dry = pblock2->GetFloat(pDry, t) * .01;
     int slot = 0;
     const double scale = GetSystemUnitScale(UNITS_METERS);
     for (int i = 0; i < pblock2->Count(pModels); i++) {
@@ -333,7 +397,7 @@ class Forest final : public SimpleObject2 {
         const int first = int(sources.size());
         for (int k = 0; k < 4; k++) {
           auto s = std::make_unique<Source>();
-          build(grow(std::min(kind, speciesCount), k % 2, k > 1), s->mesh, scale,
+          build(grow(std::min(kind, speciesCount), k % 2, k > 1, blades), s->mesh, scale,
                 slot);
           measure(*s);
           s->entry = i;
@@ -395,7 +459,7 @@ class Forest final : public SimpleObject2 {
     const MCHAR *s = pblock2->GetStr(id, t);
     return s ? QString::fromWCharArray(s) : QString();
   }
-  Filters filters(TimeValue t, const Config &c) {
+  Filters filters(TimeValue t, const Config &c, Interval &valid) {
     Filters f;
     f.metersPerUnit = c.metersPerUnit;
     f.seed = c.seed;
@@ -405,17 +469,16 @@ class Forest final : public SimpleObject2 {
       for (int i = 0; i < pblock2->Count(id); i++) {
         const size_t before = loops->size();
         INode *node = pblock2->GetINode(id, t, i);
-        addLoops(node, t, c.metersPerUnit, *loops, ivalid);
+        addLoops(node, t, c.metersPerUnit, *loops, valid);
         openSplines += node && loops->size() == before;
         if (id == pInclude)
           f.useInclude |= node != nullptr;
       }
     f.useHeight = pblock2->GetInt(pUseHeight, t) != 0;
-    f.low = value(pLow, t, ivalid), f.high = value(pHigh, t, ivalid);
+    f.low = value(pLow, t, valid), f.high = value(pHigh, t, valid);
     f.kind = pblock2->GetInt(pField, t);
-    f.size = value(pFieldSize, t, ivalid);
-    f.paintedOnly = pblock2->GetInt(pPaintOnly, t) != 0;
-    f.paint(parsePaint(text(pStrokes, t).toStdWString()));
+    f.size = value(pFieldSize, t, valid);
+    f.erase(paint.strokes);
     const QString file = text(pImage, t);
     if (file != maskFile) {
       mask = file.isEmpty() ? Mask{} : loadMask(file);
@@ -426,7 +489,7 @@ class Forest final : public SimpleObject2 {
       f.useMask = true;
       f.invert = pblock2->GetInt(pInvert, t) != 0;
       f.mask = mask;
-      f.maskLow = surfaceLow, f.maskHigh = surfaceHigh;
+      f.maskLow = base.low, f.maskHigh = base.high;
     }
     for (auto &s : sources)
       f.patches.push_back(entryFloat(pPatches, s->entry, 0));
@@ -570,8 +633,15 @@ public:
       int index = 0;
       const ParamID id = pblock2->LastNotifyParamID(index);
       // Anything but a plain value means a node changed.
-      if (id < 0 || id == pTerrain || id == pModels || id == pKinds)
-        sourceValid = NEVER;
+      if (id < 0 || id == pTerrain)
+        now.valid = base.valid = NEVER;
+      if (id < 0 || id == pModels || id == pKinds || id == pBladeWidth ||
+          id == pBend || id == pDry)
+        modelValid = NEVER;
+      // These change how plants look, not where they are.
+      if (id != pDisplay && id != pPreview && id != pHeights && id != pOwnMin &&
+          id != pOwnMax && id != pFollow && id != pBrush && id != pPaintGap)
+        spotsValid = NEVER;
     }
     return SimpleObject2::NotifyRefChanged(when, target, part, message, propagate);
   }
@@ -583,12 +653,19 @@ public:
     mesh.FreeAll();
     bounds.Init();
     try {
-      if (!sourceValid.InInterval(t))
-        loadSources(t);
-      ivalid &= sourceValid;
+      if (!painting)
+        if (const auto saved = text(pPaint, t).toStdWString(); saved != paintText) {
+          paint = Paint::load(saved);
+          paintText = saved;
+        }
+      if (!modelValid.InInterval(t))
+        loadModels(t);
+      loadSurfaces(t);
+      ivalid &= modelValid;
+      ivalid &= now.valid;
       Config c;
       c.metersPerUnit = GetSystemUnitScale(UNITS_METERS);
-      c.frame = frame;
+      c.frame = base.frame;
       c.density = value(pDensity, t, ivalid);
       c.minDistance = value(pSpacing, t, ivalid);
       c.maxSlope = value(pSlope, t, ivalid);
@@ -605,6 +682,14 @@ public:
       for (auto &s : sources)
         c.weights.push_back(entryInt(pMutes, s->entry, 0) ? 0
                                                           : s->weight * weight(s->entry));
+      for (auto &s : sources) {
+        const double tall = s->box.IsEmpty() ? 0 : s->box.pmax.z - s->box.pmin.z;
+        const double want = entryFloat(pHeights, s->entry, 0) / c.metersPerUnit;
+        const double k = want > 0 && tall > 0 ? want / tall : 1;
+        double lo = entryFloat(pOwnMin, s->entry, 0), hi = entryFloat(pOwnMax, s->entry, 0);
+        lo = lo > 0 ? lo : c.lo, hi = hi > 0 ? hi : c.hi;
+        c.ranges.push_back({std::min(lo, hi) * k, std::max(lo, hi) * k});
+      }
       noGuides = false;
       const int place = pblock2->GetInt(pPlace, t);
       if (place == onSurface) {
@@ -613,18 +698,30 @@ public:
         g.dx = value(pStepX, t, ivalid), g.dy = value(pStepY, t, ivalid);
         g.angle = value(pAngle, t, ivalid);
         g.jitter = value(pJitter, t, ivalid) / 100;
-        data = generate(surface, c, g, filters(t, c));
+        if (!spotsValid.InInterval(t)) {
+          Interval valid = ivalid; // of the values above
+          const Filters keep = filters(t, c, valid);
+          found = {};
+          spots = pblock2->GetInt(pHandOnly, t)
+                      ? std::vector<Spot>{}
+                      : scatter(base.tris, c, g, keep, found);
+          spotsValid = valid;
+          // The surface may move: the places stay good while `base` does.
+          if (pblock2->GetInt(pStick, t) && now.valid.InInterval(t))
+            spotsValid = areasValid(t);
+        }
+        ivalid &= spotsValid;
+        data = found;
+        auto all = spots;
+        addPainted(all);
+        plant(all, c, cumulative(c), data,
+              {&now.tris, now.frame, pblock2->GetInt(pFollow, t) != 0});
       } else {
         auto points = guides(pblock2->GetINode(pGuide, t), t, place,
                              value(pStep, t, ivalid) / c.metersPerUnit,
                              value(pSide, t, ivalid) / c.metersPerUnit, ivalid);
         noGuides = points.empty();
         data = generateGuided(points, c);
-      }
-      for (auto &p : data.items) { // size of each model
-        const float k = float(entryFloat(pSizes, sources[p.model]->entry, 1));
-        for (int i = 0; i < 9; i++)
-          p.m[i] *= k;
       }
       if (INode *camera = pblock2->GetINode(pCamera, t)) {
         const Point3 eye = camera->GetNodeTM(t, &ivalid).GetTrans();
@@ -644,6 +741,39 @@ public:
     }
     mesh.InvalidateGeomCache();
     mesh.InvalidateTopologyCache();
+  }
+  // How long the values that place plants stay the same.
+  Interval areasValid(TimeValue t) {
+    Interval v = modelValid;
+    for (Param id : {pDensity, pMinScale, pMaxScale})
+      value(id, t, v);
+    std::vector<Loop> unused;
+    for (Param id : {pInclude, pExclude})
+      for (int i = 0; i < pblock2->Count(id); i++)
+        addLoops(pblock2->GetINode(id, t, i), t, 1, unused, v);
+    return v;
+  }
+  void addPainted(std::vector<Spot> &all) {
+    if (paint.plants.empty() || base.tris.empty())
+      return;
+    const int rows = pblock2->Count(pModels);
+    std::vector<std::vector<int>> byRow(static_cast<size_t>(rows));
+    for (size_t i = 0; i < sources.size(); i++)
+      if (sources[i]->weight > 0 && !entryInt(pMutes, sources[i]->entry, 0))
+        byRow[size_t(sources[i]->entry)].push_back(int(i));
+    for (auto &q : paint.plants) {
+      if (q.model >= rows || byRow[size_t(q.model)].empty())
+        continue;
+      Spot s;
+      Vec p = q.p;
+      if (!under().find(p, s))
+        continue; // the surface is not there any more
+      auto &models = byRow[size_t(q.model)];
+      s.model = models[q.id % models.size()];
+      s.id = q.id;
+      s.yaw = base.frame.yaw();
+      all.push_back(s);
+    }
   }
   double weight(int i) {
     return entryFloat(pWeights, i, 50);
@@ -823,7 +953,7 @@ public:
     for (int i = 0; i < int(subs.size()); i++)
       multi->SetSubMtl(i, subs[i]);
     self->SetMtl(multi);
-    sourceValid = NEVER;
+    modelValid = NEVER;
     ivalid.SetEmpty();
     NotifyDependents(FOREVER, PART_ALL, REFMSG_CHANGE);
   }
@@ -837,6 +967,59 @@ public:
                              : o->CanConvertToType(triObjectClassID) != 0);
   }
   unsigned changes() const { return revision; }
+
+  // ---- painting. Points are in metres, in the surface's own space.
+  Paint paint;
+  std::wstring paintText; // what `paint` was read from
+  bool painting = false;
+  // What is under the mouse, and a circle around it in world space.
+  bool aim(TimeValue t, Vec from, Vec dir, double radius, Vec &at,
+           std::vector<Point3> &circle) {
+    UpdateMesh(t);
+    Spot hit;
+    circle.clear();
+    if (!rayHit(now.tris, from, dir, hit) || hit.face >= base.tris.size())
+      return false;
+    const double unit = GetSystemUnitScale(UNITS_METERS);
+    auto place = [](const std::vector<Triangle> &on, const Spot &s) {
+      auto &f = on[s.face];
+      return f.a + (f.b - f.a) * double(s.s) + (f.c - f.a) * double(s.w);
+    };
+    at = base.frame.local(place(base.tris, hit)) * unit;
+    Vec last = place(now.tris, hit);
+    for (int i = 0; i < 48; i++) {
+      const double a = i * 2 * pi / 48;
+      Vec p = at + Vec{std::cos(a) * radius, std::sin(a) * radius, 0};
+      Spot s;
+      if (under().find(p, s))
+        last = place(now.tris, s);
+      circle.push_back(Point3(float(last.x), float(last.y), float(last.z)));
+    }
+    return true;
+  }
+  const Ground &paintGround() { return under(); }
+  std::vector<Vec> automatic() {
+    const double unit = GetSystemUnitScale(UNITS_METERS);
+    std::vector<Vec> out;
+    for (auto &s : spots)
+      out.push_back(base.frame.local(s.p) * unit);
+    return out;
+  }
+  // The brush changed `paint`: draw it. `places` = automatic plants too.
+  void painted(bool places) {
+    if (places)
+      spotsValid = NEVER;
+    ivalid.SetEmpty();
+    revision++;
+    NotifyDependents(FOREVER, PART_GEOM | PART_TOPO, REFMSG_CHANGE);
+  }
+  int anyModel(double random) {
+    std::vector<double> sum;
+    double total = 0;
+    for (int i = 0; i < pblock2->Count(pModels); i++)
+      sum.push_back(total += entryInt(pMutes, i, 0) ? 0 : weight(i));
+    return total > 0 ? int(pick(sum, random)) : 0;
+  }
   // A light viewport while a slider moves; the full one when it stops.
   void setQuick(bool on) {
     if (quick == on)
@@ -860,27 +1043,31 @@ public:
       INode *n = pblock2->GetINode(pModels, t, i);
       const int kind = entryInt(pKinds, i, 0);
       s.models.push_back(
-          {kind > 0 ? QString("%1 (built-in)").arg(library[std::min(kind, speciesCount)].name)
+          {kind > 0 ? QString(library[std::min(kind, speciesCount)].name)
            : n      ? name(n)
                     : QString("(deleted)"),
-           weight(i), entryFloat(pSizes, i, 1), entryFloat(pPatches, i, 0),
-           entryInt(pMutes, i, 0) != 0});
+           weight(i), entryFloat(pPatches, i, 0), entryFloat(pHeights, i, 0),
+           entryFloat(pOwnMin, i, 0), entryFloat(pOwnMax, i, 0),
+           entryInt(pMutes, i, 0) != 0, kind > 0 && !isTree(kind)});
     }
     for (Param id : {pDensity, pSpacing, pSlope, pMinSlope, pMinScale, pMaxScale,
                      pRotation, pTilt, pAlign, pStepX, pStepY, pAngle, pJitter,
-                     pFieldSize, pLow, pHigh, pBrush, pFar, pStep, pSide})
+                     pFieldSize, pLow, pHigh, pBrush, pFar, pStep, pSide,
+                     pPaintGap, pBladeWidth, pBend, pDry})
       s.values[id] = pblock2->GetFloat(id, t);
     for (Param id : {pSeed, pDisplay, pPreview, pPlace, pPattern, pField,
-                     pUseHeight, pPaintOnly, pInvert})
+                     pUseHeight, pHandOnly, pInvert, pStick, pBase, pFollow})
       s.values[id] = pblock2->GetInt(id, t);
     for (int i = 0; i < pblock2->Count(pInclude); i++)
       s.includes += pblock2->GetINode(pInclude, t, i) != nullptr;
     for (int i = 0; i < pblock2->Count(pExclude); i++)
       s.excludes += pblock2->GetINode(pExclude, t, i) != nullptr;
     s.image = QFileInfo(text(pImage, t)).fileName();
-    s.strokes = int(text(pStrokes, t).count(' ') / 3);
+    s.painted = int(paint.plants.size());
+    s.erased = int(std::count_if(paint.strokes.begin(), paint.strokes.end(),
+                                 [](auto &q) { return q.r < 0; }));
     const size_t shown = std::min<size_t>(data.items.size(), 2000);
-    double x0 = surfaceLow.x, x1 = surfaceHigh.x, y0 = surfaceLow.y, y1 = surfaceHigh.y;
+    double x0 = now.low.x, x1 = now.high.x, y0 = now.low.y, y1 = now.high.y;
     const bool guided = pblock2->GetInt(pPlace, t) != onSurface;
     for (size_t i = 0; i < shown; i++) {
       auto &p = data.items[i * data.items.size() / shown];
@@ -904,9 +1091,9 @@ public:
     const bool many = pblock2->Count(pModels) > 0;
     if (failed)
       s.note = "This scatter could not be calculated. Undo the last change.";
-    else if (!guided && surface.empty() && !many)
+    else if (!guided && now.tris.empty() && !many)
       s.note = "Pick a surface and at least one model.";
-    else if (!guided && surface.empty())
+    else if (!guided && now.tris.empty())
       s.note = "Pick the surface to plant on.";
     else if (!many)
       s.note = "Add at least one model.";
@@ -916,7 +1103,10 @@ public:
       s.note = "Pick a Guide that matches: a spline, a helper or a PF Source.";
     else if (data.tooFine)
       s.note = "Step is too small for this surface.";
-    else if (!guided && data.area <= 0)
+    else if (!guided && pblock2->GetInt(pHandOnly, t)) {
+      if (data.items.empty())
+        s.note = "Choose Add in Paint and draw plants on the surface.";
+    } else if (!guided && data.area <= 0)
       s.note = "The whole surface is outside the slope limits, or its normals "
                "point down.";
     else if (data.capped)
@@ -953,13 +1143,6 @@ bool runGuarded(void (*fn)(void *), void *data, DWORD *code, void **at) {
   }
 }
 #endif
-// The brush needs Max's mouse tracking and viewport drawing, which are only
-// simple to reach from MAXScript. The script is fixed: no scene text is run.
-void startBrush() {
-  ExecuteMAXScriptScript(
-#include "brush.inl"
-      , MAXScript::ScriptSource::NonEmbedded, TRUE);
-}
 // Runs fn(data). A crash inside returns false and where it happened.
 bool guarded(void (*fn)(void *), void *data, QString &where) {
 #ifdef _MSC_VER
@@ -977,7 +1160,56 @@ bool guarded(void (*fn)(void *), void *data, QString &where) {
 #endif
 }
 // Connects the panel to the parameter block.
+class Bridge;
+// Mouse and viewport side of the brush. What it paints is up to the Bridge.
+class Brush final : public CommandMode,
+                    public MouseCallBack,
+                    public ViewportDisplayCallback {
+public:
+  Bridge *owner = nullptr;
+  std::vector<Point3> circle;
+  Point3 color{.3f, .8f, .8f};
+  bool active = false;
+  void start(Bridge *b);
+  void stop();
+  // CommandMode
+  int Class() override { return MODIFY_COMMAND; }
+  int ID() override { return CID_USER + 7341; }
+  MouseCallBack *MouseProc(int *points) override {
+    *points = 2; // press and release
+    return this;
+  }
+  ChangeForegroundCallback *ChangeFGProc() override { return nullptr; }
+  BOOL ChangeFG(CommandMode *) override { return FALSE; }
+  void EnterMode() override {}
+  void ExitMode() override;
+  // MouseCallBack
+  int proc(HWND window, int msg, int point, int flags, IPoint2 m) override;
+  // ViewportDisplayCallback
+  void Display(TimeValue, ViewExp *view, int) override {
+    if (circle.size() < 3 || !view || !view->getGW())
+      return;
+    auto *gw = view->getGW();
+    const DWORD limits = gw->getRndLimits();
+    gw->setRndLimits(limits & ~DWORD(GW_Z_BUFFER));
+    gw->setTransform(Matrix3(TRUE));
+    gw->setColor(LINE_COLOR, color.x, color.y, color.z);
+    gw->polyline(int(circle.size()), circle.data(), nullptr, TRUE, nullptr);
+    gw->setRndLimits(limits);
+  }
+  void GetViewportRect(TimeValue, ViewExp *view, Rect *rect) override {
+    if (view && view->getGW())
+      *rect = Rect(IPoint2(0, 0), IPoint2(view->getGW()->getWinSizeX(),
+                                          view->getGW()->getWinSizeY()));
+  }
+  BOOL Foreground() override { return FALSE; }
+};
+Brush &brush() {
+  static Brush b;
+  return b;
+}
 class Bridge final : public MaxSDK::QMaxParamBlockWidget {
+  friend class Brush;
   Forest *forest = nullptr;
   IParamBlock2 *block = nullptr;
   Panel *panel = nullptr;
@@ -1052,7 +1284,8 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
               auto *self = static_cast<Bridge *>(p);
               auto s = self->forest->state(now());
               s.pickHint = self->hint;
-              if (self->dragging)
+              s.tool = self->tool;
+              if (self->dragging || self->stroke)
                 self->panel->showLive(s);
               else
                 self->panel->show(s);
@@ -1067,6 +1300,122 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     s.note = "Save your scene and report this code: " + where;
     panel->show(s);
   }
+  // ---- brush
+  int tool = tNone, entry = -1;
+  bool stroke = false;
+  Vec lastDab;
+  std::unique_ptr<Spacing> hand;
+  std::vector<Vec> others;
+  uint64_t random = 1;
+
+  void useBrush(int next, int model) {
+    if (!forest || !block || broken)
+      return;
+    finishStroke(true);
+    entry = model;
+    if (next == tNone)
+      return brush().stop();
+    const char *problem = nullptr;
+    if (!block->GetINode(pTerrain, now()) || block->GetInt(pPlace, now()) != onSurface)
+      problem = "Painting needs a surface.";
+    else if (next == tAdd && !block->Count(pModels))
+      problem = "Add a model first, then paint it.";
+    if (problem) {
+      brush().stop();
+      hint = problem;
+      refresh();
+      hint.clear();
+      return;
+    }
+    tool = next;
+    hint = next == tAdd ? "Click or drag on the surface. Ctrl erases. Right-click to finish."
+           : next == tErase
+               ? "Drag over the plants to remove them. Right-click to finish."
+               : "Drag over what you erased. Right-click to finish.";
+    brush().start(this);
+    refresh();
+  }
+  // Called by the brush. `press`: 1 = button down, 0 = moving, -1 = up.
+  void brushAt(Vec from, Vec dir, int press, bool ctrl) {
+    if (!forest || !block || broken)
+      return;
+    const double radius = block->GetFloat(pBrush, now()),
+                 gap = std::max(.01, double(block->GetFloat(pPaintGap, now())));
+    const int use = ctrl && tool == tAdd ? int(tErase) : tool;
+    Vec at;
+    auto &b = brush();
+    b.color = use == tErase ? Point3(.9f, .4f, .4f)
+              : use == tRestore ? Point3(.9f, .8f, .4f)
+                                : Point3(.3f, .8f, .8f);
+    const bool hit = forest->aim(now(), from, dir, radius, at, b.circle);
+    if (press > 0 && !stroke) {
+      stroke = true;
+      forest->painting = true;
+      forest->setQuick(true);
+      hand = std::make_unique<Spacing>(gap, 4096);
+      for (auto &q : forest->paint.plants)
+        hand->add(q.p);
+      others = forest->automatic();
+      random = uint64_t(QRandomGenerator::global()->generate()) + 1;
+      lastDab = {1e30, 0, 0};
+    }
+    if (stroke && hit &&
+        std::hypot(at.x - lastDab.x, at.y - lastDab.y) >
+            (use == tAdd ? std::min(radius, gap) : radius) * .3) {
+      lastDab = at;
+      if (use == tAdd)
+        dab(forest->paint, forest->paintGround(), at, radius, gap, *hand, others,
+            random, [&](double v) { return entry >= 0 ? entry : forest->anyModel(v); });
+      else if (use == tErase)
+        forest->paint.erase(at, radius);
+      else
+        forest->paint.restore(at, radius);
+      forest->painted(use != tAdd);
+      refresh();
+    }
+    GetCOREInterface()->RedrawViews(now(), REDRAW_INTERACTIVE);
+    if (press < 0)
+      finishStroke(true);
+  }
+  void finishStroke(bool keep) {
+    if (!stroke || !forest || !block)
+      return;
+    stroke = false;
+    hand.reset();
+    forest->painting = false;
+    if (keep) { // one stroke, one undo
+      theHold.Begin();
+      busy = true;
+      const auto saved = forest->paint.save();
+      forest->paintText = saved;
+      block->SetValue(pPaint, 0, saved.c_str());
+      busy = false;
+      theHold.Accept(tool == tErase ? L"Erase plants" : L"Paint plants");
+    } else {
+      forest->paintText = L"?"; // read the saved one again
+      forest->painted(true);
+    }
+    forest->setQuick(false);
+    redraw();
+  }
+  void brushStopped() {
+    finishStroke(true);
+    tool = tNone;
+    hint.clear();
+    refresh();
+    GetCOREInterface()->RedrawViews(now());
+  }
+  void clearPaint(bool erased) {
+    undoable(erased ? L"Restore erased plants" : L"Remove painted plants", [&] {
+      Paint p = forest->paint;
+      if (erased)
+        p.strokes.clear();
+      else
+        p.plants.clear();
+      block->SetValue(pPaint, 0, p.save().c_str());
+    });
+  }
+
   void redraw() {
     GetCOREInterface()->RedrawViews(now());
     refresh();
@@ -1084,18 +1433,16 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
   // Scripts may add models and nothing else.
   void fillTabs() {
     const int n = block->Count(pModels);
-    float weight = 50, size = 1, patch = 0;
+    for (auto [id, none] : {std::pair{pWeights, 50.f}, {pHeights, 0.f}, {pOwnMin, 0.f},
+                            {pOwnMax, 0.f}, {pPatches, 0.f}})
+      while (block->Count(id) < n) {
+        float v = none;
+        block->Append(id, 1, &v);
+      }
     int zero = 0;
-    while (block->Count(pWeights) < n)
-      block->Append(pWeights, 1, &weight);
-    while (block->Count(pSizes) < n)
-      block->Append(pSizes, 1, &size);
-    while (block->Count(pPatches) < n)
-      block->Append(pPatches, 1, &patch);
-    while (block->Count(pKinds) < n)
-      block->Append(pKinds, 1, &zero);
-    while (block->Count(pMutes) < n)
-      block->Append(pMutes, 1, &zero);
+    for (Param id : {pKinds, pMutes})
+      while (block->Count(id) < n)
+        block->Append(id, 1, &zero);
   }
   void store(Param id, int index, double v) {
     const auto type = block->GetParameterType(id);
@@ -1191,14 +1538,17 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
       forest->updateMaterials(now(), false);
     });
   }
+  void appendPlant(int species) {
+    INode *none = nullptr;
+    fillTabs();
+    block->Append(pModels, 1, &none);
+    fillTabs();
+    block->SetValue(pKinds, 0, species, block->Count(pModels) - 1);
+  }
   void addPlant(int species) {
     undoable(L"Add plant", [&] {
       const bool first = block->Count(pModels) == 0;
-      INode *none = nullptr;
-      fillTabs();
-      block->Append(pModels, 1, &none);
-      fillTabs();
-      block->SetValue(pKinds, 0, species, block->Count(pModels) - 1);
+      appendPlant(species);
       if (first) { // a density that makes sense for this plant
         store(pDensity, 0, library[species].density);
         store(pSpacing, 0, isTree(species) ? 2.5 : 0);
@@ -1206,11 +1556,43 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
       forest->updateMaterials(now(), false);
     });
   }
+  void addMix(const Mix &m) {
+    undoable(L"Plant mix", [&] {
+      fillTabs();
+      for (int i = block->Count(pModels) - 1; i >= 0; i--)
+        if (block->GetInt(pKinds, 0, i) > 0)
+          dropModel(i);
+      for (int k = 0; k < 2; k++) {
+        appendPlant(m.plants[k]);
+        const int row = block->Count(pModels) - 1;
+        store(pWeights, row, k ? 25 : 75);
+        store(pHeights, row, m.heights[k]);
+      }
+      for (auto [id, v] : std::initializer_list<std::pair<Param, double>>{
+               {pDensity, m.density}, {pSpacing, m.spacing}, {pMinScale, .8},
+               {pMaxScale, 1.2}, {pRotation, 360}, {pPattern, patRandom},
+               {pField, fNoise}, {pFieldSize, m.patch},
+               {pDry, m.dry < 0 ? -1 : m.dry * 100}})
+        store(id, 0, v);
+      forest->updateMaterials(now(), false);
+    });
+  }
+  void dropModel(int i) {
+    for (Param id : {pModels, pWeights, pKinds, pHeights, pOwnMin, pOwnMax, pPatches, pMutes})
+      if (i < block->Count(id))
+        block->Delete(id, i, 1);
+    const MCHAR *saved = block->GetStr(pPaint, 0);
+    Paint p = Paint::load(saved ? saved : L"");
+    if (!p.plants.empty()) {
+      p.removeModel(i);
+      block->SetValue(pPaint, 0, p.save().c_str());
+    }
+  }
   void removeModel(int i) {
+    if (tool == tAdd)
+      useBrush(tNone, -1);
     undoable(L"Remove model", [&] {
-      for (Param id : {pModels, pWeights, pKinds, pSizes, pPatches, pMutes})
-        if (i < block->Count(id))
-          block->Delete(id, i, 1);
+      dropModel(i);
       forest->updateMaterials(now(), false);
     });
   }
@@ -1218,7 +1600,7 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     undoable(L"Clear", [&] {
       if (id == pInclude || id == pExclude)
         block->Delete(id, 0, block->Count(id));
-      else if (id == pImage || id == pStrokes)
+      else if (id == pImage)
         block->SetValue(id, 0, L"");
       else
         block->SetValue(id, 0, static_cast<INode *>(nullptr));
@@ -1228,6 +1610,7 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     if (!forest || !block || broken)
       return;
     auto *ip = GetCOREInterface();
+    brush().stop();
     ip->ClearPickMode();
     if (target == pImage) {
       const QString file = QFileDialog::getOpenFileName(
@@ -1253,22 +1636,6 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
     refresh();
     ip->SetPickMode(&p);
   }
-  void paint() {
-    if (!forest || !block || broken)
-      return;
-    if (!block->GetINode(pTerrain, now()) || block->GetInt(pPlace, now()) != onSurface) {
-      hint = "Painting needs a surface.";
-      refresh();
-      hint.clear();
-      return;
-    }
-    hint = "Drag to grow, Ctrl to erase. Right-click to finish.";
-    refresh();
-    startBrush();
-    hint.clear();
-    refresh();
-  }
-
 public:
   Bridge() {
     PanelActions a;
@@ -1281,7 +1648,9 @@ public:
     };
     a.pick = [this](Param id) { pick(id); };
     a.clear = [this](Param id) { clear(id); };
-    a.paint = [this] { paint(); };
+    a.brush = [this](int t, int m) { useBrush(t, m); };
+    a.clearPaint = [this](bool erased) { clearPaint(erased); };
+    a.mix = [this](const Mix &m) { addMix(m); };
     a.addPlant = [this](int k) { addPlant(k); };
     a.resized = [this] {
       updateGeometry(); // 3ds Max decides the size, never the panel
@@ -1309,12 +1678,14 @@ public:
     connect(pace, &QTimer::timeout, this, [this] { follow(); });
     auto *watch = new QTimer(this);
     connect(watch, &QTimer::timeout, this, [this] {
-      if (forest && !dragging && !busy && !broken && forest->changes() != seen)
+      if (forest && !dragging && !stroke && !busy && !broken && forest->changes() != seen)
         refresh();
     });
     watch->start(200);
   }
   ~Bridge() override {
+    if (brush().owner == this)
+      brush().stop();
     if (dragging) {
       theHold.Accept(L"Forest change");
       dragging = false;
@@ -1349,6 +1720,58 @@ public:
       refresh();
   }
 };
+void Brush::start(Bridge *b) {
+  auto *ip = GetCOREInterface();
+  if (active && owner == b)
+    return;
+  stop();
+  owner = b;
+  active = true;
+  ip->RegisterViewportDisplayCallback(FALSE, this);
+  ip->SetCommandMode(this);
+}
+void Brush::stop() {
+  if (!active)
+    return;
+  GetCOREInterface()->DeleteMode(this); // leaves through ExitMode
+  if (active)
+    ExitMode();
+}
+void Brush::ExitMode() {
+  if (!active)
+    return;
+  active = false;
+  circle.clear();
+  GetCOREInterface()->UnRegisterViewportDisplayCallback(FALSE, this);
+  Bridge *b = owner;
+  owner = nullptr;
+  if (b)
+    b->brushStopped();
+}
+int Brush::proc(HWND window, int msg, int point, int flags, IPoint2 m) {
+  if (!owner)
+    return FALSE;
+  if (msg == MOUSE_PROPCLICK || (msg == MOUSE_ABORT && !owner->stroke)) {
+    // Not from inside Max's own mouse loop.
+    QTimer::singleShot(0, owner, [] { brush().stop(); });
+    return FALSE;
+  }
+  if (msg == MOUSE_ABORT) {
+    owner->finishStroke(false);
+    return FALSE;
+  }
+  if (msg != MOUSE_POINT && msg != MOUSE_MOVE && msg != MOUSE_FREEMOVE)
+    return TRUE;
+  ViewExp &view = GetCOREInterface()->GetViewExp(window);
+  if (!view.IsAlive())
+    return TRUE;
+  Ray ray;
+  view.MapScreenToWorldRay(float(m.x), float(m.y), ray);
+  owner->brushAt({ray.p.x, ray.p.y, ray.p.z}, {ray.dir.x, ray.dir.y, ray.dir.z},
+                 msg != MOUSE_POINT ? 0 : point == 0 ? 1 : -1,
+                 (flags & MOUSE_CTRL) != 0);
+  return TRUE;
+}
 MaxSDK::QMaxParamBlockWidget *
 Descriptor::CreateQtWidget(ReferenceMaker &owner, IParamBlock2 &block, const MapID,
                            MSTR &rollup, int &, int &) {
