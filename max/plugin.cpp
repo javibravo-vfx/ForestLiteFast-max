@@ -276,6 +276,7 @@ class Forest final : public SimpleObject2 {
   Result data; // world space
   Box3 bounds; // local, of the whole scatter and not just the preview
   bool failed = false;
+  bool quick = false, lightened = false;
   unsigned revision = 0; // grows with every change, for the panel
 
   INode *ownNode() {
@@ -469,11 +470,24 @@ class Forest final : public SimpleObject2 {
       }
       return;
     }
-    const int mode = pblock2->GetInt(pDisplay, t);
+    int mode = pblock2->GetInt(pDisplay, t);
     const size_t want = std::max<size_t>(
         1, data.items.size() * pblock2->GetInt(pPreview, t) / 100);
     size_t n = 0, nv = 0, nf = 0;
-    const size_t budget = 3000000, most = mode == dDots ? 200000 : 50000;
+    if (quick) {
+      // The render and the count are untouched: this is only what is drawn.
+      double faces = 0;
+      for (size_t i = 0; i < std::min<size_t>(data.items.size(), 64); i++)
+        faces += sources[data.items[i].model]->mesh.getNumFaces();
+      faces *= double(want) / double(std::min<size_t>(data.items.size(), 64));
+      if (mode == dMesh && faces > 150000)
+        mode = dBoxes, lightened = true;
+      if (mode == dBoxes && want > 12000)
+        mode = dDots, lightened = true;
+      lightened |= want > 40000;
+    }
+    const size_t budget = 3000000,
+                 most = quick ? 40000 : mode == dDots ? 200000 : 50000;
     for (; n < want && n < most; n++) {
       auto &src = sources[data.items[n].model]->mesh;
       size_t v = mode == dDots ? 3 : mode == dBoxes ? 8 : src.getNumVerts();
@@ -823,6 +837,17 @@ public:
                              : o->CanConvertToType(triObjectClassID) != 0);
   }
   unsigned changes() const { return revision; }
+  // A light viewport while a slider moves; the full one when it stops.
+  void setQuick(bool on) {
+    if (quick == on)
+      return;
+    quick = on;
+    if (on ? false : lightened) {
+      ivalid.SetEmpty();
+      NotifyDependents(FOREVER, PART_GEOM | PART_TOPO, REFMSG_CHANGE);
+    }
+    lightened = false;
+  }
   PanelState state(TimeValue t) {
     UpdateMesh(t);
     PanelState s;
@@ -958,6 +983,13 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
   Panel *panel = nullptr;
   QString hint;
   unsigned seen = 0;
+  struct Move {
+    Param id;
+    int index;
+    double value;
+  } next{};
+  bool waiting = false; // `next` has not been calculated yet
+  QTimer *pace = new QTimer(this);
   bool dragging = false, typing = false, busy = false, broken = false;
 
   struct NodeFilter final : PickNodeCallback {
@@ -1020,7 +1052,10 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
               auto *self = static_cast<Bridge *>(p);
               auto s = self->forest->state(now());
               s.pickHint = self->hint;
-              self->panel->show(s);
+              if (self->dragging)
+                self->panel->showLive(s);
+              else
+                self->panel->show(s);
             },
             this, where)) {
       seen = forest->changes();
@@ -1078,22 +1113,50 @@ class Bridge final : public MaxSDK::QMaxParamBlockWidget {
   void edit(Param id, int index, double v, int drag) {
     if (!forest || !block || broken)
       return;
-    // A whole drag is one undo step.
+    // A whole drag is one undo step. The mouse moves faster than the scene
+    // can follow, so only its latest position is calculated.
     if (drag == 1) {
+      endDrag();
       theHold.Begin();
       dragging = true;
+      waiting = false;
+      forest->setQuick(true);
     } else if (drag == 2) {
-      store(id, index, v);
-      redraw();
+      next = {id, index, v};
+      waiting = true;
+      if (!pace->isActive())
+        pace->start(15);
     } else if (drag == 3) {
       endDrag();
     } else
       undoable(L"Forest change", [&] { store(id, index, v); });
   }
+  void follow() {
+    if (!waiting || !dragging || !forest || !block || broken)
+      return;
+    waiting = false;
+    busy = true;
+    store(next.id, next.index, next.value);
+    busy = false;
+    GetCOREInterface()->RedrawViews(now(), REDRAW_INTERACTIVE);
+    refresh();
+  }
   void endDrag() {
-    if (dragging)
-      theHold.Accept(L"Forest change");
+    if (!dragging)
+      return;
+    pace->stop();
+    if (waiting && block) {
+      waiting = false;
+      busy = true;
+      store(next.id, next.index, next.value);
+      busy = false;
+    }
+    theHold.Accept(L"Forest change");
     dragging = false;
+    if (forest) {
+      forest->setQuick(false);
+      redraw();
+    }
   }
   // Returns true when the pick is finished.
   bool picked(Param target, INode *n) {
@@ -1221,9 +1284,7 @@ public:
     a.paint = [this] { paint(); };
     a.addPlant = [this](int k) { addPlant(k); };
     a.resized = [this] {
-      layout()->activate();
-      updateGeometry();
-      adjustSize();
+      updateGeometry(); // 3ds Max decides the size, never the panel
     };
     a.listModels = [this] {
       ByName dialog(this);
@@ -1244,6 +1305,8 @@ public:
     v->setContentsMargins(0, 0, 0, 0);
     v->addWidget(panel);
     // Undo, scripts and edits of the scene also change the Forest.
+    pace->setSingleShot(true);
+    connect(pace, &QTimer::timeout, this, [this] { follow(); });
     auto *watch = new QTimer(this);
     connect(watch, &QTimer::timeout, this, [this] {
       if (forest && !dragging && !busy && !broken && forest->changes() != seen)
@@ -1252,7 +1315,12 @@ public:
     watch->start(200);
   }
   ~Bridge() override {
-    endDrag();
+    if (dragging) {
+      theHold.Accept(L"Forest change");
+      dragging = false;
+      if (forest)
+        forest->setQuick(false);
+    }
     if (typing)
       EnableAccelerators();
     if (picker().filter.owner == this) {
@@ -1260,6 +1328,8 @@ public:
       GetCOREInterface()->ClearPickMode();
     }
   }
+  QSize sizeHint() const override { return panel->sizeHint(); }
+  QSize minimumSizeHint() const override { return panel->minimumSizeHint(); }
   void SetParamBlock(ReferenceMaker *owner, IParamBlock2 *const b) override {
     // Ask the block itself: what Max passes as owner is not always the Forest.
     block = b;

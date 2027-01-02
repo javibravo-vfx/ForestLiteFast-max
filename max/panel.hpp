@@ -94,6 +94,74 @@ public:
     return true;
   }
 };
+// A number box that is easy to type in: dot or comma, no padding zeros, the
+// whole number selected on click, Enter to apply and Esc to go back.
+class NumberBox : public QDoubleSpinBox {
+  QString number(QString text) const {
+    if (!suffix().isEmpty() && text.endsWith(suffix()))
+      text.chop(suffix().size());
+    return text.trimmed().replace(',', '.');
+  }
+
+public:
+  NumberBox() {
+    setButtonSymbols(QAbstractSpinBox::NoButtons);
+    setKeyboardTracking(false);
+    setFocusPolicy(Qt::ClickFocus);
+    setAlignment(Qt::AlignRight);
+  }
+  bool typing() const { return hasFocus() && lineEdit()->isModified(); }
+  QString textFromValue(double v) const override {
+    QString t = QString::number(v, 'f', decimals());
+    if (t.contains('.')) {
+      while (t.endsWith('0'))
+        t.chop(1);
+      if (t.endsWith('.'))
+        t.chop(1);
+    }
+    return t == "-0" ? "0" : t;
+  }
+  double valueFromText(const QString &text) const override {
+    bool ok = false;
+    const double v = number(text).toDouble(&ok);
+    return ok ? std::clamp(v, minimum(), maximum()) : value();
+  }
+  QValidator::State validate(QString &text, int &) const override {
+    static const QRegularExpression partial("^-?\\d*\\.?\\d*$");
+    const QString t = number(text);
+    if (!partial.match(t).hasMatch())
+      return QValidator::Invalid;
+    bool ok = false;
+    t.toDouble(&ok);
+    return ok ? QValidator::Acceptable : QValidator::Intermediate;
+  }
+  void fixup(QString &text) const override { text = textFromValue(value()) + suffix(); }
+  void mousePressEvent(QMouseEvent *e) override {
+    const bool first = !hasFocus();
+    QDoubleSpinBox::mousePressEvent(e);
+    if (first)
+      selectAll();
+  }
+  void focusInEvent(QFocusEvent *e) override {
+    QDoubleSpinBox::focusInEvent(e);
+    QTimer::singleShot(0, this, [this] {
+      if (hasFocus() && !lineEdit()->isModified())
+        selectAll();
+    });
+  }
+  void keyPressEvent(QKeyEvent *e) override {
+    if (e->key() == Qt::Key_Escape) {
+      lineEdit()->setText(textFromValue(value()) + suffix());
+      lineEdit()->setModified(false);
+      clearFocus();
+    } else if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
+      interpretText();
+      lineEdit()->setModified(false);
+      clearFocus(); // give the keyboard back to 3ds Max
+    } else
+      QDoubleSpinBox::keyPressEvent(e);
+  }
+};
 // The scatter seen from above, one color per model.
 class TopView : public QWidget {
   std::vector<std::pair<QPointF, int>> dots;
@@ -159,7 +227,7 @@ class Panel : public QWidget {
   struct Row {
     QWidget *holder = nullptr;
     QSlider *slider = nullptr;
-    QDoubleSpinBox *box = nullptr;
+    NumberBox *box = nullptr;
     double lo = 0, hi = 1, curve = 1;
     int toSlider(double v) const {
       return int(std::lround(
@@ -172,7 +240,8 @@ class Panel : public QWidget {
       QSignalBlocker a(slider), b(box);
       if (!slider->isSliderDown())
         slider->setValue(toSlider(v));
-      box->setValue(v);
+      if (!box->typing()) // never under the fingers
+        box->setValue(v);
     }
   };
   struct Entry {
@@ -198,7 +267,7 @@ class Panel : public QWidget {
   std::vector<QToolButton *> tiles;
   QLabel *count, *note, *empty;
   QVBoxLayout *list;
-  QSpinBox *seed;
+  NumberBox *seed;
   QButtonGroup *display, *place;
   TopView *view;
   QPushButton *paintButton;
@@ -277,10 +346,6 @@ class Panel : public QWidget {
     return inner;
   }
   void hookSpin(QAbstractSpinBox *b) {
-    b->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    b->setKeyboardTracking(false);
-    b->setFocusPolicy(Qt::ClickFocus);
-    b->setAlignment(Qt::AlignRight);
     b->installEventFilter(noWheel);
     b->installEventFilter(this);
   }
@@ -307,7 +372,7 @@ class Panel : public QWidget {
     r.slider = new QSlider(Qt::Horizontal);
     r.slider->setRange(0, 1000);
     r.slider->setMinimumWidth(px(40));
-    r.box = new QDoubleSpinBox;
+    r.box = new NumberBox;
     r.box->setDecimals(decimals);
     r.box->setRange(lo, most > 0 ? most : hi);
     r.box->setSuffix(suffix);
@@ -494,6 +559,18 @@ class Panel : public QWidget {
     empty->setVisible(state.models.empty());
     relayout();
   }
+  void setNote(const QString &text) {
+    if (note->text() == text)
+      return;
+    note->setText(text);
+    // Its height follows the text, never the width of the panel.
+    if (!text.isEmpty())
+      note->setFixedHeight(metrics().boundingRect(QRect(0, 0, px(138), 1000),
+                                                  Qt::TextWordWrap, text)
+                               .height() + px(10));
+    note->setVisible(!text.isEmpty());
+    relayout();
+  }
   static void highlight(QPushButton *b, bool on) {
     QString name = on ? "main" : "";
     if (b->objectName() == name)
@@ -534,6 +611,8 @@ public:
     count->setToolTip("Plants in the render");
     root->addWidget(note = label({}, "note"));
     note->setWordWrap(true);
+    note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    count->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
 
     auto *v = card(root, "Models", false);
     v->addWidget(empty = label("Add the plants to scatter.", "dim"));
@@ -592,12 +671,13 @@ public:
     h->addWidget(l);
     auto *shuffle = button("Shuffle", "Try another arrangement");
     h->addWidget(shuffle, 1);
-    h->addWidget(seed = new QSpinBox);
+    h->addWidget(seed = new NumberBox);
+    seed->setDecimals(0);
     seed->setRange(0, 100000000);
     seed->setFixedWidth(px(58));
     hookSpin(seed);
-    connect(seed, &QSpinBox::valueChanged, this,
-            [this](int s) { act.set(pSeed, 0, s, 0); });
+    connect(seed, &QDoubleSpinBox::valueChanged, this,
+            [this](double s) { act.set(pSeed, 0, s, 0); });
     connect(shuffle, &QPushButton::clicked, this, [this] {
       seed->setValue(int(QRandomGenerator::global()->bounded(100000)));
     });
@@ -701,7 +781,15 @@ public:
     bool rebuilt = next.models.size() != state.models.size();
     for (size_t i = 0; !rebuilt && i < next.models.size(); i++)
       rebuilt = next.models[i].name != state.models[i].name;
-    const bool resized = next.values != state.values;
+    // Only these show or hide controls.
+    auto layoutOf = [](const PanelState &s) {
+      std::vector<double> v{double(!s.image.isEmpty()), double(!s.camera.isEmpty())};
+      for (Param id : {pPattern, pField, pPlace, pUseHeight})
+        if (auto it = s.values.find(id); it != s.values.end())
+          v.push_back(it->second);
+      return v;
+    };
+    const bool resized = layoutOf(next) != layoutOf(state);
     state = next;
     if (rebuilt)
       rebuildModels();
@@ -724,7 +812,8 @@ public:
     }
     {
       QSignalBlocker block(seed);
-      seed->setValue(int(value(pSeed)));
+      if (!seed->typing())
+        seed->setValue(value(pSeed));
     }
     for (auto [group, id] : {std::pair{display, pDisplay}, {place, pPlace}})
       if (auto *b = group->button(int(value(id))))
@@ -771,11 +860,23 @@ public:
     highlight(pickModel, !none && state.models.empty());
     view->show(state);
     count->setText(state.count);
-    QString text = state.pickHint.isEmpty() ? state.note : state.pickHint;
-    if (note->text() != text || resized)
+    setNote(state.pickHint.isEmpty() ? state.note : state.pickHint);
+    if (resized)
       relayout();
-    note->setText(text);
-    note->setVisible(!text.isEmpty());
+  }
+  // While a slider moves: only what can change without touching the layout.
+  void showLive(const PanelState &next) {
+    state.dots = next.dots, state.bounds = next.bounds;
+    view->show(state);
+    count->setText(next.count);
+  }
+  // A constant width: 3ds Max picks its number of columns from this, and it
+  // must not change with a text or a value.
+  QSize sizeHint() const override {
+    return {px(170), QWidget::sizeHint().height()};
+  }
+  QSize minimumSizeHint() const override {
+    return {px(150), QWidget::minimumSizeHint().height()};
   }
 };
 } // namespace flf

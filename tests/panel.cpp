@@ -34,7 +34,7 @@ int main(int argc, char **argv) {
   a.listModels = a.materials = a.paint = [] {};
   a.addPlant = [&](int k) { species = k; };
   a.removeModel = [&](int i) { removed = i; };
-  Panel p(a, nullptr, "0.8.1");
+  Panel p(a, nullptr, "0.8.3");
   PanelState s;
   s.values = {{pDensity, .05}, {pSpacing, 2.5}, {pMinScale, .8}, {pMaxScale, 1.2},
               {pRotation, 360}, {pTilt, 3}, {pAlign, 0}, {pSlope, 45},
@@ -100,6 +100,71 @@ int main(int argc, char **argv) {
   for (auto *x : p.findChildren<QDoubleSpinBox *>())
     QApplication::sendEvent(x, &wheel);
   CHECK(edits.empty());
+
+  // Typing like a person: key by key, with a refresh in the middle.
+  p.setVisible(true);
+  QApplication::processEvents();
+  auto type = [&](QDoubleSpinBox *b, const QString &keys, int last) {
+    edits.clear();
+    b->setFocus();
+    QFocusEvent in(QEvent::FocusIn, Qt::MouseFocusReason);
+    QApplication::sendEvent(b, &in);
+    b->selectAll();
+    for (QChar k : keys) {
+      QKeyEvent down(QEvent::KeyPress, k == ',' ? Qt::Key_Comma : Qt::Key_0, Qt::NoModifier, k);
+      QApplication::sendEvent(b, &down);
+      p.show(s); // the scene refreshes the panel all the time
+      QApplication::processEvents();
+    }
+    QKeyEvent end(QEvent::KeyPress, last, Qt::NoModifier, last == Qt::Key_Return ? "\r" : "");
+    QApplication::sendEvent(b, &end);
+  };
+  QDoubleSpinBox *density = nullptr, *tilt = nullptr;
+  for (auto *b : p.findChildren<QDoubleSpinBox *>()) {
+    if (b->suffix() == "/m²")
+      density = b;
+    if (b->parentWidget()->toolTip() == "Random lean")
+      tilt = b;
+  }
+  CHECK(density && tilt && density->text() == "0.05/m²");
+  for (auto [keys, want] : {std::pair{"0.2", .2}, {"0,35", .35}, {"12", 12.}, {".5", .5}, {"0.005", .005}}) {
+    type(density, keys, Qt::Key_Return);
+    CHECK(edits.size() == 1 && std::abs(edits[0].value - want) < 1e-9);
+    CHECK(!density->hasFocus());
+    p.show(s);
+  }
+  type(density, "0", Qt::Key_Return);
+  CHECK(edits.size() == 1 && edits[0].value == 0 && density->text() == "0/m²");
+  p.show(s);
+  type(tilt, "0", Qt::Key_Return);
+  CHECK(edits.size() == 1 && edits[0].value == 0);
+  p.show(s);
+  type(density, "7", Qt::Key_Escape); // never mind
+  CHECK(edits.empty() && density->text() == "0.05/m²");
+  type(density, "1x2", Qt::Key_Return); // letters are ignored
+  CHECK(edits.size() == 1 && edits[0].value == 12);
+  p.show(s);
+
+  // No text or value may change the width 3ds Max sees, nor the height while
+  // dragging.
+  const QSize hint = p.sizeHint();
+  PanelState big = s;
+  big.count = "1,000,000 plants";
+  big.values[pDensity] = 999;
+  p.showLive(big);
+  CHECK(p.sizeHint() == hint);
+  p.show(big);
+  CHECK(p.sizeHint() == hint);
+  big.note = "The whole surface is outside the slope limits, or its normals point down.";
+  p.show(big);
+  CHECK(p.sizeHint().width() == hint.width());
+  const int tall = p.sizeHint().height();
+  for (int w : {180, 260, 400, 700}) {
+    p.resize(px(w), 900);
+    QApplication::processEvents();
+    CHECK(p.sizeHint().height() == tall && p.sizeHint().width() == hint.width());
+  }
+  p.show(s);
 
   // Presets and patterns.
   CHECK(press("Grass") && many.size() == 7 && many[0].second == 20);

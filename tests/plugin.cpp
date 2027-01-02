@@ -153,6 +153,7 @@ int main(int argc, char **argv) {
   f->pblock2->ping(pTerrain);
   f->UpdateMesh(0);
   CHECK(f->NumberOfRenderMeshes() == n);
+  QElapsedTimer wait;
   // Cache: nothing is rebuilt between frames, sliders do not reread models.
   int builds = f->builds, reads = tree.reads;
   for (int t = 0; t < 50; t++)
@@ -179,6 +180,36 @@ int main(int argc, char **argv) {
   s->setSliderDown(false);
   CHECK(theHold.accepted == undo + 1 && theHold.depth == 0);
   CHECK(f->pblock2->GetFloat(pWeights, 0, 0) == 19);
+
+  // Sixty mouse moves are a few calculations, and the last one counts.
+  QSlider *dens = nullptr;
+  for (auto *q : ui->findChildren<QSlider *>())
+    if (q->parentWidget()->toolTip().startsWith("Plants per"))
+      dens = q;
+  const int before1 = f->builds;
+  dens->setSliderDown(true);
+  for (int i = 200; i < 260; i++)
+    dens->setValue(i);
+  CHECK(f->builds - before1 <= 1);
+  for (wait.start(); wait.elapsed() < 60;)
+    QApplication::processEvents();
+  CHECK(f->quick && f->builds - before1 <= 3);
+  dens->setSliderDown(false);
+  CHECK(!f->quick && theHold.depth == 0);
+  CHECK(std::abs(f->pblock2->GetFloat(pDensity, 0) - 50 * std::pow(.259, 4)) < 1e-4);
+  // Heavy scenes are drawn lighter while dragging, never rendered lighter.
+  f->pblock2->SetValue(pDisplay, 0, int(dMesh));
+  f->pblock2->SetValue(pSpacing, 0, 0.f);
+  f->pblock2->SetValue(pDensity, 0, 20.f);
+  f->UpdateMesh(0);
+  const int full = f->mesh.getNumFaces(), plants = f->NumberOfRenderMeshes();
+  f->setQuick(true);
+  f->pblock2->ping(pDensity);
+  f->UpdateMesh(0);
+  CHECK(f->mesh.getNumFaces() <= 40000 && f->mesh.getNumFaces() < full && f->NumberOfRenderMeshes() == plants);
+  f->setQuick(false);
+  f->UpdateMesh(0);
+  CHECK(f->mesh.getNumFaces() == full);
 
   // A material chosen by the artist is kept until Update materials.
   self.mtl = &stone;
@@ -345,7 +376,6 @@ int main(int argc, char **argv) {
 
   // A change from a script or an undo reaches the open panel by itself.
   f->pblock2->SetValue(pStepX, 0, 7.f);
-  QElapsedTimer wait;
   for (wait.start(); wait.elapsed() < 600;)
     QApplication::processEvents();
   bool shown = false;
