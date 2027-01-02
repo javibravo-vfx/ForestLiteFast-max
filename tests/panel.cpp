@@ -81,9 +81,10 @@ int main(int argc, char **argv) {
   for (auto *b : p.findChildren<QPushButton *>()) {
     if (b->text() == "Grass")
       b->click();
-    if (b->text() == s.terrain)
+    if (b->toolTip().startsWith(s.terrain)) // the text may be shortened
       b->click();
   }
-  CHECK(chosen == &presets[1] && picks == 1);
+  CHECK(chosen == &presets[1]);
+  CHECK(picks == 1);
   std::cout << "PASS panel\n";
 }

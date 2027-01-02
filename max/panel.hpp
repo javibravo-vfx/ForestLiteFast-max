@@ -267,7 +267,8 @@ public:
     for (auto &p : presets) {
       auto *b = button(p.name, "Start from these values");
       h->addWidget(b);
-      connect(b, &QPushButton::clicked, this, [this, &p] { act.preset(p); });
+      connect(b, &QPushButton::clicked, this,
+              [this, chosen = &p] { act.preset(*chosen); });
     }
     v->addLayout(h);
     row(v, pDensity, "Density", "Plants per square metre", 0, 50, 4, 3, "/m²");
