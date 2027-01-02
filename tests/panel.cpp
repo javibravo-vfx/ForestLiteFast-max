@@ -155,6 +155,9 @@ int main(int argc, char **argv) {
   CHECK(tile("Voronoi"));
   shot("open.png");
   CHECK(press("Path") && edits.back().id == pPlace && edits.back().value == 1);
-  CHECK(press("2 splines") && picked.back() == pInclude);
+  for (auto *b : p.findChildren<QPushButton *>()) // its text may be shortened
+    if (b->toolTip().startsWith("Plants grow only inside"))
+      b->click();
+  CHECK(!picked.empty() && picked.back() == pInclude);
   std::cout << "PASS panel\n";
 }
