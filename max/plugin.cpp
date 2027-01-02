@@ -988,7 +988,7 @@ public:
     at = base.frame.local(place(base.tris, hit)) * unit;
     Vec last = place(now.tris, hit);
     for (int i = 0; i < 48; i++) {
-      const double a = i * 2 * pi / 48;
+      const double a = i * 2 * flf::pi / 48;
       Vec p = at + Vec{std::cos(a) * radius, std::sin(a) * radius, 0};
       Spot s;
       if (under().find(p, s))
