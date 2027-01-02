@@ -1,0 +1,12 @@
+#pragma once
+#include "max.h"
+enum{P_AUTO_CONSTRUCT=1,P_AUTO_UI_QT=2,P_VARIABLE_SIZE=4,P_ANIMATABLE=8};enum{TYPE_FLOAT=1,TYPE_INT=2,TYPE_INODE=3,TYPE_FLOAT_TAB=11,TYPE_INODE_TAB=13};enum{p_end=-100,p_default,p_range};
+namespace MaxSDK{class QMaxParamBlockWidget;}
+struct ClassDesc2:ClassDesc{virtual int IsPublic()=0;virtual void*Create(BOOL)=0;virtual const MCHAR*ClassName()=0;virtual const MCHAR*NonLocalizedClassName()=0;virtual SClass_ID SuperClassID()=0;virtual Class_ID ClassID()=0;virtual const MCHAR*Category()=0;virtual const MCHAR*InternalName()=0;virtual HINSTANCE HInstance()=0;virtual MaxSDK::QMaxParamBlockWidget*CreateQtWidget(ReferenceMaker&,IParamBlock2&,const MapID,MSTR&,int&,int&){return nullptr;}void MakeAutoParamBlocks(ReferenceMaker*);void BeginEditParams(IObjParam*,Animatable*,ULONG,Animatable*){}void EndEditParams(IObjParam*,Animatable*,ULONG,Animatable*){}};
+struct ParamDef{int type;double def;};inline std::map<int,ParamDef>defs;
+struct ParamBlockDesc2{ParamBlockDesc2(int,const wchar_t*,int,ClassDesc2*,int,int,...){va_list a;va_start(a,nullptr);va_end(a);}};
+struct IParamBlock2:ReferenceTarget{std::map<int,double>v;std::map<int,INode*>n;std::map<int,std::vector<INode*>>nt;std::map<int,std::vector<float>>ft;int last=-1;ReferenceMaker*owner=nullptr;
+ void ping(int id){last=id;PartID p=0;if(owner)owner->NotifyRefChanged(FOREVER,this,p,REFMSG_CHANGE,1);}
+ int Count(int id){return int(nt.count(id)?nt[id].size():ft[id].size());}INode*GetINode(int id,TimeValue=0){return n[id];}INode*GetINode(int id,TimeValue,int i){return nt[id].at(i);}float GetFloat(int id,TimeValue){return float(v.at(id));}float GetFloat(int id,TimeValue,int i){return ft[id].at(i);}int GetInt(int id,TimeValue){return int(v.at(id));}
+ BOOL GetValue(int id,TimeValue,float&o,Interval&){o=float(v.at(id));return 1;}BOOL SetValue(int id,TimeValue,float x){v[id]=x;ping(id);return 1;}BOOL SetValue(int id,TimeValue,int x){v[id]=x;ping(id);return 1;}BOOL SetValue(int id,TimeValue,INode*x){n[id]=x;ping(id);return 1;}BOOL SetValue(int id,TimeValue,float x,int i){ft[id].at(i)=x;ping(id);return 1;}
+ int Append(int id,int,INode**x){nt[id].push_back(*x);ping(id);return 0;}int Append(int id,int,float*x){ft[id].push_back(*x);ping(id);return 0;}void Delete(int id,int i,int){if(nt.count(id))nt[id].erase(nt[id].begin()+i);else ft[id].erase(ft[id].begin()+i);ping(id);}ParamID LastNotifyParamID(int&){return ParamID(last);}};

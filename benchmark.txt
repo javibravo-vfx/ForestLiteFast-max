@@ -1,4 +1,0 @@
-PASS area, weights, bounds, seed, cap, thread parity, empty and degenerate inputs
-10000 instances: 1.05064 ms median, 240000 bytes payload
-100000 instances: 3.28323 ms median, 2400000 bytes payload
-1000000 instances: 16.219 ms median, 24000000 bytes payload

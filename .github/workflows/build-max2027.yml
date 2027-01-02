@@ -1,7 +1,7 @@
 name: Build 3ds Max plugin
 on:
   push:
-    branches: [main]
+    branches: [main, '*-dev']
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,6 +43,11 @@ jobs:
           Write-Host "SDK root: $root; library: $($lib.Directory.FullName)"
           "MAXSDK_ROOT=$root" >> $env:GITHUB_ENV
           "MAXSDK_LIB=$($lib.Directory.FullName)" >> $env:GITHUB_ENV
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: win64_msvc2022_64
       - name: Configure
         shell: pwsh
         run: cmake -S . -B build-max -G "Visual Studio 17 2022" -A x64 -T v143 "-DMAXSDK_ROOT=$env:MAXSDK_ROOT" "-DMAXSDK_LIB=$env:MAXSDK_LIB"
@@ -50,19 +55,18 @@ jobs:
         run: cmake --build build-max --config Release --parallel
       - name: Run core tests
         run: ctest --test-dir build-max -C Release --output-on-failure
-      - name: Verify native binary and package
+      - name: Package
         shell: pwsh
         run: |
           $file = Get-Item build-max/Release/ForestLiteFast.dlo
           if ($file.Length -lt 1024) { throw 'Plugin is missing or unexpectedly small' }
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item $file.FullName "dist/ForestLiteFast.dlo"
-          Get-FileHash "dist/ForestLiteFast.dlo" -Algorithm SHA256
-          Copy-Item tests/demo.ms, README.md dist
+          $root = 'dist/ForestLiteFast'
+          New-Item -ItemType Directory -Force -Path "$root/Contents/2027" | Out-Null
+          Copy-Item $file.FullName "$root/Contents/2027/"
+          Copy-Item package/ForestLiteFast.ms "$root/Contents/"
+          Copy-Item package/PackageContents.xml, README.md $root
       - uses: actions/upload-artifact@v4
         with:
           name: ForestLiteFast-Max${{ matrix.max }}
           path: dist/
           if-no-files-found: error
-
-
